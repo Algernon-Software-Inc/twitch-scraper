@@ -10,6 +10,7 @@ test("a shared link restores the filters it was written from", () => {
     maxFollowers: 250000,
     hideOpened: true,
     langs: new Set(["en", "pt"]),
+    sponsor: "category:casino",
     sort: "name",
     dir: "desc",
   };
@@ -21,7 +22,7 @@ test("untouched filters leave the address bar bare", () => {
 });
 
 test("garbage in the address bar falls back to the defaults", () => {
-  expect(parseFilters("?game=abc&min=-5&max=x&sort=zzz&dir=up&lang=")).toEqual(DEFAULT_FILTERS);
+  expect(parseFilters("?game=abc&min=-5&max=x&sort=zzz&dir=up&lang=&sponsor=category:nope")).toEqual(DEFAULT_FILTERS);
 });
 
 test("a sort column brings its own direction unless the link says otherwise", () => {

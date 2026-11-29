@@ -28,7 +28,9 @@ export type Contact = {
   direct?: boolean;
 };
 
-export type Sponsor = { id: string; name: string };
+export type SponsorCategory = "casino" | "roulette" | "upgrader" | "cases" | "betting" | "skins";
+
+export type Sponsor = { id: string; name: string; categories: SponsorCategory[] };
 
 export type Stream = {
   id: string;

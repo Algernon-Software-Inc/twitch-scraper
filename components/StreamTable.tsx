@@ -1,4 +1,4 @@
-import { memo } from "react";
+import { memo, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { formatDuration, formatNumber, languageName, type SortDir, type SortKey } from "@/lib/dashboard";
 import type { Contact, ContactKind, Stream } from "@/lib/types";
 
@@ -26,7 +26,43 @@ const CONTACT_LABEL: Record<ContactKind, string> = {
 
 type OpenHandler = (stream: Stream, via: "twitch" | "telegram") => void;
 
+const bareUrl = (value: string) => value.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "");
+
+function ContactLink({ stream, contact, onOpen, children }: { stream: Stream; contact: Contact; onOpen: OpenHandler; children: ReactNode }) {
+  const email = contact.kind === "email";
+  const track = contact.kind === "telegram" ? () => onOpen(stream, "telegram") : undefined;
+  return (
+    <a
+      href={email ? `mailto:${contact.value}` : contact.value}
+      target={email ? undefined : "_blank"}
+      rel={email ? undefined : "noopener noreferrer"}
+      title={contact.label ?? contact.value}
+      onClick={track}
+      onAuxClick={track}
+    >
+      {children}
+    </a>
+  );
+}
+
+type PopPosition = { left: number; top?: number; bottom?: number };
+
 function ContactsCell({ stream, onOpen }: { stream: Stream; onOpen: OpenHandler }) {
+  const [pop, setPop] = useState<PopPosition | null>(null);
+  const timer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  useEffect(() => {
+    if (!pop) return;
+    const close = () => setPop(null);
+    const onKey = (event: KeyboardEvent) => event.key === "Escape" && close();
+    window.addEventListener("scroll", close, true);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("scroll", close, true);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [pop]);
+
   const contacts: Contact[] =
     stream.contacts?.length
       ? stream.contacts
@@ -38,27 +74,59 @@ function ContactsCell({ stream, onOpen }: { stream: Stream; onOpen: OpenHandler 
   const display = contacts.filter((contact, index) => contacts.findIndex((other) => other.kind === contact.kind) === index);
   const shown = display.slice(0, 3);
   const more = display.length - shown.length;
+
+  const cancel = () => window.clearTimeout(timer.current);
+  const hide = () => {
+    cancel();
+    timer.current = window.setTimeout(() => setPop(null), 150);
+  };
+  // The popover is fixed to the viewport, so the table cell's overflow cannot clip it.
+  const show = (trigger: HTMLElement) => {
+    cancel();
+    const rect = trigger.getBoundingClientRect();
+    const left = Math.max(8, Math.min(rect.left, window.innerWidth - 328));
+    setPop(rect.bottom + 280 > window.innerHeight ? { left, bottom: window.innerHeight - rect.top + 4 } : { left, top: rect.bottom + 4 });
+  };
+
   return (
-    <td className="contacts-cell" title={contacts.map((contact) => `${contact.kind}: ${contact.value}`).join("\n")}>
+    <td className="contacts-cell">
       <div className="contacts">
-        {shown.map((contact) => {
-          const email = contact.kind === "email";
-          return (
-            <a
-              key={`${contact.kind}|${contact.value}`}
-              href={email ? `mailto:${contact.value}` : contact.value}
-              target={email ? undefined : "_blank"}
-              rel={email ? undefined : "noopener noreferrer"}
-              title={contact.label ?? contact.value}
-              onClick={contact.kind === "telegram" ? () => onOpen(stream, "telegram") : undefined}
-              onAuxClick={contact.kind === "telegram" ? () => onOpen(stream, "telegram") : undefined}
-            >
-              {contact.kind === "telegram" ? telegramLabel(contact.value) : CONTACT_LABEL[contact.kind]}
-            </a>
-          );
-        })}
-        {more > 0 && <span className="more">+{more}</span>}
+        {shown.map((contact) => (
+          <ContactLink key={`${contact.kind}|${contact.value}`} stream={stream} contact={contact} onOpen={onOpen}>
+            {contact.kind === "telegram" ? telegramLabel(contact.value) : CONTACT_LABEL[contact.kind]}
+          </ContactLink>
+        ))}
+        {more > 0 && (
+          <button
+            type="button"
+            className="more"
+            aria-haspopup="dialog"
+            aria-expanded={pop !== null}
+            onMouseEnter={(event) => show(event.currentTarget)}
+            onMouseLeave={hide}
+            onFocus={(event) => show(event.currentTarget)}
+            onBlur={hide}
+            onClick={(event) => (pop ? setPop(null) : show(event.currentTarget))}
+          >
+            +{more}
+          </button>
+        )}
       </div>
+      {pop && (
+        <div className="contacts-pop" role="dialog" aria-label={`All contacts for ${stream.name}`} style={pop} onMouseEnter={cancel} onMouseLeave={hide}>
+          <p className="contacts-pop__title">{stream.name}</p>
+          <ul>
+            {contacts.map((contact) => (
+              <li key={`${contact.kind}|${contact.value}`}>
+                <span className="contacts-pop__kind">{CONTACT_LABEL[contact.kind]}</span>
+                <ContactLink stream={stream} contact={contact} onOpen={onOpen}>
+                  {contact.kind === "email" ? contact.value : contact.kind === "telegram" ? telegramLabel(contact.value) : bareUrl(contact.value)}
+                </ContactLink>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
     </td>
   );
 }
@@ -119,6 +187,25 @@ type Props = {
 
 export const StreamTable = memo(function StreamTable({ rows, now, sort, dir, loading, stale, opened, onOpen, onSort }: Props) {
   const skeleton = loading && rows.length === 0;
+  const [nameWidth, setNameWidth] = useState<number | null>(null);
+
+  // The streamer column hugs its widest name instead of taking a fixed share.
+  useEffect(() => {
+    if (!rows.length) return;
+    const context = document.createElement("canvas").getContext("2d");
+    if (!context) return;
+    const cell = document.querySelector<HTMLElement>("#ledger td.person");
+    const font = cell ? getComputedStyle(cell.querySelector("a") ?? cell) : getComputedStyle(document.body);
+    context.font = `${font.fontWeight} ${font.fontSize} ${font.fontFamily}`;
+    let widest = context.measureText("Streamer").width;
+    for (const row of rows) {
+      const badge = opened.has(row.id) ? context.measureText("Opened").width + 34 : 0;
+      widest = Math.max(widest, context.measureText(row.name || row.login).width + badge);
+    }
+    setNameWidth(Math.ceil(widest) + 20);
+  }, [rows, opened]);
+
+  const tableStyle = nameWidth ? ({ "--name-w": `${nameWidth}px` } as CSSProperties) : undefined;
   const ariaSort = (key: SortKey) => (key !== sort ? "none" : dir === "asc" ? "ascending" : "descending");
   const header = (key: SortKey, label: string, className?: string) => (
     <th scope="col" className={className} data-sort={key} aria-sort={ariaSort(key)} onClick={() => onSort(key)}>
@@ -127,7 +214,7 @@ export const StreamTable = memo(function StreamTable({ rows, now, sort, dir, loa
   );
 
   return (
-    <table className="ledger" id="ledger" aria-busy={loading} data-stale={loading && stale ? "" : undefined}>
+    <table className="ledger" id="ledger" aria-busy={loading} data-stale={loading && stale ? "" : undefined} style={tableStyle}>
       <caption className="visually-hidden">Streamers live in the chosen category</caption>
       <colgroup>
         <col className="c-name" />

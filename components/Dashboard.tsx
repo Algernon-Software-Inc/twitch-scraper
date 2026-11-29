@@ -15,19 +15,21 @@ import {
   type SortKey,
 } from "@/lib/dashboard";
 import { localOpenedIds, recordLocalOpen } from "@/lib/localHistory";
-import type { Category, Stream } from "@/lib/types";
+import { SPONSOR_CATEGORIES } from "@/lib/sponsors";
+import type { Category, SponsorCategory, Stream } from "@/lib/types";
 import { CategoryPicker } from "./CategoryPicker";
 import { LanguageMenu } from "./LanguageMenu";
 import { MoreSentinel } from "./MoreSentinel";
 import { Notice, describeNotice, type NoticeAction } from "./Notice";
 import { RangeFields } from "./RangeFields";
+import { SponsorFilter } from "./SponsorFilter";
 import { StreamTable } from "./StreamTable";
 import { Summary } from "./Summary";
 import { canLoadMore, useStreams } from "./useStreams";
 
 export function Dashboard() {
   const [filters, setFilters] = useState<Filters>(DEFAULT_FILTERS);
-  const { game, min, max, minFollowers, maxFollowers, hideOpened, langs, sort, dir } = filters;
+  const { game, min, max, minFollowers, maxFollowers, hideOpened, langs, sponsor, sort, dir } = filters;
   // The URL is only known in the browser, so the results stay blank until it has been read.
   const [ready, setReady] = useState(false);
   const fromUrl = useRef<Filters | null>(null);
@@ -116,10 +118,37 @@ export function Dashboard() {
 
   const view = useMemo(() => {
     const all = [...state.streams.values()];
-    const { shown, counts, totals } = applyFilters(all, { min, max, minFollowers, maxFollowers, langs }, hideOpened ? opened : undefined);
+    const { shown, counts, totals } = applyFilters(all, { min, max, minFollowers, maxFollowers, langs, sponsor }, hideOpened ? opened : undefined);
     sortStreams(shown, sort, dir);
     return { total: all.length, shown, counts, totals, viewers: shown.reduce((sum, s) => sum + s.viewers, 0) };
-  }, [state.streams, min, max, minFollowers, maxFollowers, hideOpened, opened, langs, sort, dir]);
+  }, [state.streams, min, max, minFollowers, maxFollowers, hideOpened, opened, langs, sponsor, sort, dir]);
+
+  const sponsorFacets = useMemo(() => {
+    const any = new Set<string>();
+    const brands = new Map<string, { id: string; name: string; streams: Set<string> }>();
+    const categories = new Map<SponsorCategory, Set<string>>();
+    for (const stream of state.streams.values()) {
+      const sponsors = stream.sponsors ?? [];
+      if (sponsors.length) any.add(stream.id);
+      for (const sponsor of sponsors) {
+        const brand = brands.get(sponsor.id) ?? { id: sponsor.id, name: sponsor.name, streams: new Set<string>() };
+        brand.streams.add(stream.id);
+        brands.set(sponsor.id, brand);
+        for (const category of sponsor.categories) {
+          const ids = categories.get(category) ?? new Set<string>();
+          ids.add(stream.id);
+          categories.set(category, ids);
+        }
+      }
+    }
+    return {
+      any: any.size,
+      categories: SPONSOR_CATEGORIES.map((id) => ({ id, count: categories.get(id)?.size ?? 0 })),
+      brands: [...brands.values()]
+        .map(({ id, name, streams }) => ({ id, name, count: streams.size }))
+        .sort((a, b) => a.name.localeCompare(b.name)),
+    };
+  }, [state.streams]);
 
   const choose = (category: Category) => {
     setFilters((f) => ({ ...f, game: category }));
@@ -147,7 +176,7 @@ export function Dashboard() {
   }, []);
 
   const clearFilters = () => {
-    setFilters((f) => ({ ...f, min: null, max: null, minFollowers: null, maxFollowers: null, hideOpened: false, langs: new Set() }));
+    setFilters((f) => ({ ...f, min: null, max: null, minFollowers: null, maxFollowers: null, hideOpened: false, langs: new Set(), sponsor: null }));
     setRangeKey((key) => key + 1);
     if (serverFiltered(state.source)) void load({ game, langs: new Set() });
   };
@@ -216,6 +245,13 @@ export function Dashboard() {
             totals={state.languageFacets.size ? state.languageFacets : view.totals}
             source={state.source}
             onToggle={toggleLanguage}
+          />
+          <SponsorFilter
+            value={sponsor}
+            any={sponsorFacets.any}
+            categories={sponsorFacets.categories}
+            brands={sponsorFacets.brands}
+            onChange={(value) => setFilters((f) => ({ ...f, sponsor: value }))}
           />
           <div className="field f-hide">
             <label className="check">

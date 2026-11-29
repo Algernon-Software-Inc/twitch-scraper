@@ -30,8 +30,8 @@ main { display: grid; gap: var(--space-md); padding-block: var(--space-sm) var(-
   display: grid;
   position: relative;
   z-index: var(--z-sticky-nav);
-  grid-template-columns: minmax(0, 1fr) minmax(0, 8rem) minmax(0, 8rem) minmax(0, 8rem) minmax(0, 8rem) minmax(0, 12rem);
-  grid-template-areas: "category min max fmin fmax langs" "hide hide hide hide hide hide" "viewers-help viewers-help viewers-help viewers-help viewers-help viewers-help";
+  grid-template-columns: minmax(0, 1fr) minmax(0, 8rem) minmax(0, 8rem) minmax(0, 8rem) minmax(0, 8rem) minmax(0, 10rem) minmax(0, 12rem);
+  grid-template-areas: "category min max fmin fmax sponsor langs" "hide hide hide hide hide hide hide" "viewers-help viewers-help viewers-help viewers-help viewers-help viewers-help viewers-help";
   column-gap: var(--space-md);
   align-items: start;
   padding: var(--space-md);
@@ -45,6 +45,7 @@ main { display: grid; gap: var(--space-md); padding-block: var(--space-sm) var(-
 .f-fmin { grid-area: fmin; }
 .f-fmax { grid-area: fmax; }
 .f-langs { grid-area: langs; }
+.f-sponsor { grid-area: sponsor; }
 .f-hide { grid-area: hide; margin-top: var(--space-sm); }
 .h-viewers { grid-area: viewers-help; }
 .field { min-width: 0; }
@@ -169,7 +170,7 @@ main { display: grid; gap: var(--space-md); padding-block: var(--space-sm) var(-
 .more-sentinel { padding-block: var(--space-lg) var(--space-xl); text-align: center; color: var(--color-muted); }
 .more-sentinel p { margin: 0; }
 .ledger { width: 100%; margin-top: var(--space-md); table-layout: fixed; border-collapse: separate; border-spacing: 0; }
-.ledger .c-name { width: max-content; }
+.ledger .c-name { width: var(--name-w, 16rem); }
 .ledger .c-viewers { width: 8rem; }
 .ledger .c-followers { width: 8rem; }
 .ledger .c-language { width: 7.5rem; }
@@ -189,7 +190,16 @@ main { display: grid; gap: var(--space-md); padding-block: var(--space-sm) var(-
 .ledger td.contacts-cell a { color: var(--color-accent); text-decoration: none; }
 .ledger td.contacts-cell { color: var(--color-accent); }
 .ledger td.contacts-cell.muted { color: var(--color-muted); }
-.ledger td.contacts-cell .more { color: var(--color-muted); }
+.ledger td.contacts-cell .more { padding: 0; border: 0; background: none; font: inherit; color: var(--color-muted); cursor: pointer; }
+.ledger td.contacts-cell .more:hover, .ledger td.contacts-cell .more[aria-expanded="true"] { color: var(--color-ink); text-decoration: underline; }
+.ledger td.contacts-cell .more:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+.contacts-pop { position: fixed; z-index: var(--z-toast); width: 20rem; max-width: calc(100vw - 1rem); max-height: 17rem; overflow-y: auto; padding: var(--space-sm) var(--space-md); border: var(--rule-hair) solid var(--color-rule-2); border-radius: var(--radius-card); background: var(--color-paper-2); box-shadow: 0 8px 24px rgb(0 0 0 / 0.45); white-space: normal; }
+.contacts-pop__title { margin: 0 0 var(--space-xs); font-size: var(--text-sm); font-weight: 500; color: var(--color-ink); }
+.contacts-pop ul { display: grid; gap: var(--space-2xs); margin: 0; padding: 0; list-style: none; }
+.contacts-pop li { display: grid; grid-template-columns: 4.5rem minmax(0, 1fr); gap: var(--space-xs); align-items: baseline; font-size: var(--text-sm); }
+.contacts-pop__kind { color: var(--color-muted); }
+.contacts-pop a { overflow-wrap: anywhere; color: var(--color-accent); text-decoration: none; }
+@media (hover: hover) { .contacts-pop a:hover { text-decoration: underline; } }
 .contacts, .sponsors { display: flex; align-items: center; gap: var(--space-xs); overflow: hidden; }
 .contacts a, .contacts .more { flex-shrink: 0; font-size: var(--text-sm); white-space: nowrap; }
 .sponsors { gap: var(--space-2xs); }
@@ -227,7 +237,7 @@ main { display: grid; gap: var(--space-md); padding-block: var(--space-sm) var(-
 @media (max-width: 60rem) {
   .controls {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    grid-template-areas: "category category" "min max" "fmin fmax" "langs langs" "hide hide" "viewers-help viewers-help";
+    grid-template-areas: "category category" "min max" "fmin fmax" "sponsor langs" "hide hide" "viewers-help viewers-help";
     row-gap: var(--space-sm);
   }
   .langs__panel { left: 0; right: auto; width: 100%; }

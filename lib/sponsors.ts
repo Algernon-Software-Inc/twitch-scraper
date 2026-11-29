@@ -1,28 +1,152 @@
-import type { Sponsor } from "./types";
+import type { Sponsor, SponsorCategory } from "./types";
+
+export const SPONSOR_CATEGORIES: readonly SponsorCategory[] = ["casino", "roulette", "upgrader", "cases", "betting", "skins"];
+
+export const SPONSOR_CATEGORY_LABELS: Record<SponsorCategory, string> = {
+  casino: "Casino",
+  roulette: "Roulette",
+  upgrader: "Upgrader",
+  cases: "Cases",
+  betting: "Betting",
+  skins: "Skins",
+};
 
 type Brand = Sponsor & { pattern: RegExp };
 
-// Latin-only betting brands. Patterns use explicit boundaries because the text
-// can be a URL (`betboom.ru`, `ru.winline.ru`) or a panel file name.
+// Brand tokens are matched on the lowercased, URL-decoded haystack. Boundaries
+// keep `betboom` out of ordinary words; generic names require a domain.
+const word = (token: string) => new RegExp(`(?:^|[^a-z0-9])${token}(?:[^a-z0-9]|$)`);
+const brand = (id: string, name: string, pattern: RegExp, categories: SponsorCategory[]): Brand => ({
+  id,
+  name,
+  pattern,
+  categories,
+});
+
 export const SPONSOR_BRANDS: readonly Brand[] = [
-  { id: "winline", name: "Winline", pattern: /(?:^|[^a-z0-9])win[\s_-]?line(?:bet)?(?:[^a-z0-9]|$)/ },
-  { id: "betboom", name: "BetBoom", pattern: /(?:^|[^a-z0-9])bet[\s_-]?boom(?:[^a-z0-9]|$)/ },
-  { id: "1win", name: "1win", pattern: /(?:^|[^a-z0-9])1win(?:[^a-z0-9]|$)/ },
-  { id: "1xbet", name: "1xBet", pattern: /(?:^|[^a-z0-9])1x[\s_-]?bet(?:[^a-z0-9]|$)/ },
-  { id: "parimatch", name: "Parimatch", pattern: /(?:^|[^a-z0-9])pari[\s_-]?match(?:[^a-z0-9]|$)/ },
-  { id: "fonbet", name: "Fonbet", pattern: /(?:^|[^a-z0-9])fon[\s_-]?bet(?:[^a-z0-9]|$)/ },
-  { id: "ligastavok", name: "Ligastavok", pattern: /(?:^|[^a-z0-9])liga[\s_-]?stavok(?:[^a-z0-9]|$)/ },
-  { id: "betcity", name: "Betcity", pattern: /(?:^|[^a-z0-9])bet[\s_-]?city(?:[^a-z0-9]|$)/ },
-  { id: "melbet", name: "Melbet", pattern: /(?:^|[^a-z0-9])mel[\s_-]?bet(?:[^a-z0-9]|$)/ },
-  { id: "mostbet", name: "Mostbet", pattern: /(?:^|[^a-z0-9])most[\s_-]?bet(?:[^a-z0-9]|$)/ },
-  { id: "marathonbet", name: "Marathonbet", pattern: /(?:^|[^a-z0-9])marathon[\s_-]?bet(?:[^a-z0-9]|$)/ },
-  { id: "zenitbet", name: "Zenitbet", pattern: /(?:^|[^a-z0-9])zenit[\s_-]?bet(?:[^a-z0-9]|$)/ },
-  { id: "baltbet", name: "Baltbet", pattern: /(?:^|[^a-z0-9])balt[\s_-]?bet(?:[^a-z0-9]|$)/ },
-  { id: "olimpbet", name: "Olimpbet", pattern: /(?:^|[^a-z0-9])olimp[\s_-]?bet(?:[^a-z0-9]|$)/ },
-  { id: "ggbet", name: "GG.Bet", pattern: /(?:^|[^a-z0-9])gg[\s._-]?bet(?:[^a-z0-9]|$)/ },
-  { id: "leon", name: "Leon", pattern: /(?:^|[^a-z0-9])leon(?:bet|bets)?\.(?:ru|com)(?:[^a-z0-9]|$)|(?:^|[^a-z0-9])leonbets?(?:[^a-z0-9]|$)/ },
-  { id: "betway", name: "Betway", pattern: /(?:^|[^a-z0-9])bet[\s_-]?way(?:[^a-z0-9]|$)/ },
-  { id: "vulkanbet", name: "Vulkanbet", pattern: /(?:^|[^a-z0-9])vulkan[\s._-]?bet(?:[^a-z0-9]|$)/ },
+  // Casino / crypto casino
+  brand("stake", "Stake", word("stake\\.(?:com|bet|casino|us)"), ["casino", "roulette"]),
+  brand("roobet", "Roobet", word("roobet"), ["casino", "roulette"]),
+  brand("bcgame", "BC.Game", word("bc\\.game"), ["casino", "roulette"]),
+  brand("rollbit", "Rollbit", word("rollbit"), ["casino", "roulette", "upgrader"]),
+  brand("duelbits", "Duelbits", word("duelbits"), ["casino", "roulette", "upgrader"]),
+  brand("shuffle", "Shuffle", word("shuffle\\.(?:com|us)"), ["casino", "roulette"]),
+  brand("gamdom", "Gamdom", word("gamdom"), ["casino", "roulette"]),
+  brand("betfury", "Betfury", word("betfury"), ["casino", "roulette"]),
+  brand("vave", "Vave", word("vave\\.com"), ["casino"]),
+  brand("500casino", "500 Casino", word("500[\\s_.-]?casino"), ["casino"]),
+  brand("bitcasino", "Bitcasino", word("bitcasino"), ["casino"]),
+  brand("fortunejack", "FortuneJack", word("fortunejack"), ["casino"]),
+  brand("bitstarz", "BitStarz", word("bitstarz"), ["casino"]),
+  brand("mbit", "mBit", word("mbit"), ["casino"]),
+  brand("7bitcasino", "7Bit Casino", word("7bit[\\s_.-]?casino"), ["casino"]),
+  brand("joycasino", "Joycasino", word("joycasino"), ["casino"]),
+  brand("casinox", "Casino-X", word("casino[\\s_.-]?x"), ["casino"]),
+  brand("freshcasino", "Fresh Casino", word("fresh[\\s_.-]?casino"), ["casino"]),
+  brand("slotozal", "Slotozal", word("slotozal"), ["casino"]),
+  brand("playfortuna", "Play Fortuna", word("playfortuna"), ["casino"]),
+  brand("solcasino", "Sol Casino", word("sol[\\s_.-]?casino"), ["casino"]),
+  brand("izzicasino", "Izzi Casino", word("izzi[\\s_.-]?casino"), ["casino"]),
+  brand("legzo", "Legzo", word("legzo"), ["casino"]),
+  brand("vodkacasino", "Vodka Casino", word("vodka[\\s_.-]?casino"), ["casino"]),
+  brand("catcasino", "Cat Casino", word("cat[\\s_.-]?casino"), ["casino"]),
+  brand("kentcasino", "Kent Casino", word("kent[\\s_.-]?casino"), ["casino"]),
+  brand("daddycasino", "Daddy Casino", word("daddy[\\s_.-]?casino"), ["casino"]),
+  brand("gizbo", "Gizbo", word("gizbo"), ["casino"]),
+  brand("bandacasino", "Banda Casino", word("banda[\\s_.-]?casino"), ["casino"]),
+  brand("starda", "Starda", word("starda"), ["casino"]),
+  brand("7kcasino", "7K Casino", word("7k[\\s_.-]?casino"), ["casino"]),
+  brand("arkada", "Arkada", word("arkada"), ["casino"]),
+  brand("monro", "Monro", word("monro\\.(?:casino|com)"), ["casino"]),
+  brand("riobet", "Riobet", word("riobet"), ["casino"]),
+  brand("jetcasino", "Jet Casino", word("jet[\\s_.-]?casino"), ["casino"]),
+  brand("joz", "Joz", word("joz\\.(?:casino|com)"), ["casino"]),
+  brand("volna", "Volna", word("volna\\.(?:casino|com)"), ["casino"]),
+  brand("1go", "1GO", word("1go"), ["casino"]),
+  brand("booi", "Booi", word("booi"), ["casino"]),
+  brand("rox", "Rox", word("rox\\.(?:casino|com)"), ["casino"]),
+  brand("nomini", "Nomini", word("nomini"), ["casino"]),
+  brand("wildfortune", "Wild Fortune", word("wild[\\s_.-]?fortune"), ["casino"]),
+  brand("leovegas", "LeoVegas", word("leovegas"), ["casino"]),
+  brand("mrgreen", "Mr Green", word("mr[\\s_.-]?green"), ["casino"]),
+  brand("casumo", "Casumo", word("casumo"), ["casino"]),
+  brand("luckydino", "LuckyDino", word("lucky[\\s_.-]?dino"), ["casino"]),
+  brand("blaze", "Blaze", word("blaze\\.(?:com|bet|casino)"), ["casino", "roulette"]),
+
+  // Roulette / case opening / skin upgrader
+  brand("csgoroll", "CSGORoll", word("csgo[\\s_.-]?roll"), ["cases", "roulette", "upgrader"]),
+  brand("csgoempire", "CSGOEmpire", word("csgo[\\s_.-]?empire"), ["cases", "roulette", "upgrader"]),
+  brand("keydrop", "KeyDrop", word("keydrop"), ["cases", "roulette"]),
+  brand("hellcase", "HellCase", word("hellcase"), ["cases"]),
+  brand("casesgg", "Cases.gg", word("cases\\.gg"), ["cases"]),
+  brand("clashgg", "Clash.gg", word("clash\\.gg"), ["cases"]),
+  brand("casebattle", "CaseBattle", word("case[\\s_.-]?battle"), ["cases", "roulette"]),
+  brand("skinclub", "SkinClub", word("skin[\\s_.-]?club"), ["cases", "upgrader"]),
+  brand("upx", "Up-X", word("(?:up-x|upx\\.gg)"), ["upgrader", "roulette"]),
+  brand("packdraw", "PackDraw", word("packdraw"), ["cases"]),
+  brand("rustclash", "RustClash", word("rust[\\s_.-]?clash"), ["cases", "roulette"]),
+  brand("rustroulette", "RustRoulette", word("rust[\\s_.-]?roulette"), ["roulette"]),
+  brand("dropslive", "Drops.live", word("drops\\.live"), ["cases"]),
+  brand("bloodycase", "BloodyCase", word("bloody[\\s_.-]?case"), ["cases"]),
+
+  // Bookmakers / betting
+  brand("winline", "Winline", word("win[\\s_-]?line(?:bet)?"), ["betting"]),
+  brand("betboom", "BetBoom", word("bet[\\s_-]?boom"), ["betting"]),
+  brand("1win", "1win", word("1win"), ["betting", "casino"]),
+  brand("1xbet", "1xBet", word("1x[\\s_-]?bet"), ["betting"]),
+  brand("parimatch", "Parimatch", word("pari[\\s_-]?match"), ["betting"]),
+  brand("fonbet", "Fonbet", word("fon[\\s_-]?bet"), ["betting"]),
+  brand("ligastavok", "Ligastavok", word("liga[\\s_-]?stavok"), ["betting"]),
+  brand("betcity", "Betcity", word("bet[\\s_-]?city"), ["betting"]),
+  brand("melbet", "Melbet", word("mel[\\s_-]?bet"), ["betting", "casino"]),
+  brand("mostbet", "Mostbet", word("most[\\s_-]?bet"), ["betting", "casino"]),
+  brand("marathonbet", "Marathonbet", word("marathon[\\s_-]?bet"), ["betting"]),
+  brand("zenitbet", "Zenitbet", word("zenit[\\s_-]?bet"), ["betting"]),
+  brand("baltbet", "Baltbet", word("balt[\\s_-]?bet"), ["betting"]),
+  brand("olimpbet", "Olimpbet", word("olimp[\\s_-]?bet"), ["betting"]),
+  brand("ggbet", "GG.Bet", word("gg[\\s._-]?bet"), ["betting"]),
+  brand("leon", "Leon", word("(?:leon(?:bet|bets)?\\.(?:ru|com)|leonbets?)"), ["betting"]),
+  brand("betway", "Betway", word("bet[\\s_-]?way"), ["betting"]),
+  brand("vulkanbet", "Vulkanbet", word("vulkan[\\s._-]?bet"), ["betting", "casino"]),
+  brand("pinnacle", "Pinnacle", word("pinnacle"), ["betting"]),
+  brand("betwinner", "Betwinner", word("betwinner"), ["betting", "casino"]),
+  brand("22bet", "22Bet", word("22[\\s_-]?bet"), ["betting", "casino"]),
+  brand("888starz", "888starz", word("888[\\s_-]?starz"), ["betting", "casino"]),
+  brand("betsson", "Betsson", word("betsson"), ["betting", "casino"]),
+  brand("unibet", "Unibet", word("unibet"), ["betting", "casino"]),
+  brand("williamhill", "William Hill", word("william[\\s_-]?hill"), ["betting"]),
+  brand("draftkings", "DraftKings", word("draft[\\s_-]?kings"), ["betting"]),
+  brand("fanduel", "FanDuel", word("fan[\\s_-]?duel"), ["betting"]),
+  brand("bet365", "bet365", word("bet365"), ["betting"]),
+  brand("bwin", "bwin", word("bwin"), ["betting"]),
+  brand("tennisi", "Tennisi", word("tennisi"), ["betting"]),
+  brand("bettery", "Bettery", word("bettery"), ["betting"]),
+  brand("favbet", "Favbet", word("favbet"), ["betting", "casino"]),
+  brand("vbet", "Vbet", word("vbet\\.(?:com|ru)"), ["betting"]),
+  brand("maxbet", "Maxbet", word("maxbet\\.(?:com|ru)"), ["betting"]),
+  brand("admiralbet", "Admiralbet", word("admiral[\\s_-]?bet"), ["betting", "casino"]),
+  brand("meridianbet", "Meridianbet", word("meridian[\\s_-]?bet"), ["betting"]),
+  brand("mozzart", "Mozzart", word("mozzart"), ["betting"]),
+  brand("superbet", "Superbet", word("superbet"), ["betting"]),
+  brand("betano", "Betano", word("betano"), ["betting"]),
+  brand("betmgm", "BetMGM", word("betmgm"), ["betting", "casino"]),
+  brand("caesars", "Caesars", word("caesars\\.(?:com|sportsbook|casino)"), ["casino"]),
+  brand("pinup", "Pin-Up", word("pin[\\s_.-]?up"), ["betting", "casino"]),
+
+  // Skin marketplaces
+  brand("csmoney", "CS.MONEY", word("cs\\.money"), ["skins"]),
+  brand("skinport", "Skinport", word("skinport"), ["skins"]),
+  brand("dmarket", "DMarket", word("dmarket"), ["skins"]),
+  brand("csfloat", "CSFloat", word("csfloat"), ["skins"]),
+  brand("skinsmonkey", "SkinsMonkey", word("skinsmonkey"), ["skins"]),
+  brand("waxpeer", "Waxpeer", word("waxpeer"), ["skins"]),
+  brand("buff163", "Buff163", word("buff163"), ["skins"]),
+  brand("mannco", "Mannco.store", word("mannco\\.store"), ["skins"]),
+  brand("scraptf", "Scrap.tf", word("scrap\\.tf"), ["skins"]),
+  brand("swapgg", "Swap.gg", word("swap\\.gg"), ["skins"]),
+  brand("bitskins", "BitSkins", word("bitskins"), ["skins"]),
+  brand("skinbaron", "SkinBaron", word("skinbaron"), ["skins"]),
+  brand("tradeit", "Tradeit.gg", word("tradeit\\.gg"), ["skins"]),
 ];
 
 function decode(text: string): string {
@@ -41,5 +165,24 @@ export function matchSponsors(texts: readonly (string | null | undefined)[]): Sp
     .map((text) => decode(text).toLowerCase())
     .join("\n");
   if (!haystack) return [];
-  return SPONSOR_BRANDS.filter((brand) => brand.pattern.test(haystack)).map(({ id, name }) => ({ id, name }));
+  return SPONSOR_BRANDS.filter((brand) => brand.pattern.test(haystack)).map(({ id, name, categories }) => ({
+    id,
+    name,
+    categories: [...categories],
+  }));
+}
+
+// `any`, `category:casino`, `brand:winline` — the values the dashboard filter and URL use.
+export function matchesSponsorFilter(sponsors: readonly Sponsor[], filter: string | null): boolean {
+  if (!filter) return true;
+  if (filter === "any") return sponsors.length > 0;
+  if (filter.startsWith("category:")) {
+    const category = filter.slice("category:".length) as SponsorCategory;
+    return sponsors.some((sponsor) => sponsor.categories.includes(category));
+  }
+  if (filter.startsWith("brand:")) {
+    const id = filter.slice("brand:".length);
+    return sponsors.some((sponsor) => sponsor.id === id);
+  }
+  return true;
 }
