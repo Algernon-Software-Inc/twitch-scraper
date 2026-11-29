@@ -1,0 +1,44 @@
+import { expect, test } from "bun:test";
+import { addStreams, applyFilters, formatDuration, languageName, sortStreams } from "../public/lib.js";
+
+const stream = (id: string, viewers: number, language = "en", startedAt = "2026-01-01T10:00:00Z") => ({
+  id,
+  name: id,
+  login: id,
+  viewers,
+  language,
+  title: "",
+  startedAt,
+});
+
+test("a streamer seen on two pages is kept once, with the latest count", () => {
+  const map = new Map();
+  addStreams(map, [stream("a", 100), stream("b", 90)]);
+  addStreams(map, [stream("b", 95), stream("c", 10)]);
+  expect([...map.values()].map((s) => [s.id, s.viewers])).toEqual([["a", 100], ["b", 95], ["c", 10]]);
+});
+
+test("viewer range applies first; language counts ignore the language choice and totals ignore the range", () => {
+  const all = [stream("a", 500, "en"), stream("b", 120, "es"), stream("c", 80, "es"), stream("d", 10, "en")];
+  const { shown, counts, totals } = applyFilters(all, { min: 50, max: 400, langs: new Set(["es"]) });
+  expect(shown.map((s) => s.id)).toEqual(["b", "c"]);
+  expect(Object.fromEntries(counts)).toEqual({ es: 2 });
+  expect(Object.fromEntries(totals)).toEqual({ en: 2, es: 2 });
+});
+
+test("descending 'live for' puts the earliest start first", () => {
+  const list = [stream("new", 1, "en", "2026-01-01T12:00:00Z"), stream("old", 1, "en", "2026-01-01T08:00:00Z")];
+  expect(sortStreams(list, "live", "desc").map((s) => s.id)).toEqual(["old", "new"]);
+});
+
+test("missing language and start time render explicitly instead of NaN or null", () => {
+  expect(languageName(null)).toBe("Unknown");
+  expect(formatDuration(Number.NaN)).toBe("—");
+});
+
+test("streams without a language group under unknown", () => {
+  const all = [{ ...stream("a", 10), language: null }];
+  const { shown, counts } = applyFilters(all, { min: null, max: null, langs: new Set(["unknown"]) });
+  expect(shown.map((s) => s.id)).toEqual(["a"]);
+  expect(Object.fromEntries(counts)).toEqual({ unknown: 1 });
+});

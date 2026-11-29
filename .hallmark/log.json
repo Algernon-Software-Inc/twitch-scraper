@@ -1,0 +1,25 @@
+[
+ {
+  "scope": "app",
+  "shape": "app screen",
+  "theme": "console",
+  "axes": "dark/grotesk-sans/chromatic-amber",
+  "nav": "top bar, title and one line",
+  "footer": "none",
+  "hero": "none (app screen)",
+  "imagery": "none",
+  "photos": [],
+  "entry": "empty state with a primary action",
+  "fingerprint": "app-screen/filter-panel/ledger-table",
+  "sections": [
+   "filters",
+   "readings",
+   "ledger"
+  ],
+  "signature": "the live ledger: a streamer table under two viewer readings",
+  "waived": [],
+  "prompt": "simple dashboard to list live Twitch streamers by category and filter by viewers and language",
+  "date": "2026-11-28",
+  "mode": "build"
+ }
+]
