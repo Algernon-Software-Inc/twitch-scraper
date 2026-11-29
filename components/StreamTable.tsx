@@ -147,9 +147,21 @@ function SponsorCell({ stream }: { stream: Stream }) {
 }
 
 // Thousands of rows are normal, so a row only renders again when its own data changes.
-const Row = memo(function Row({ stream: s, live, opened, onOpen }: { stream: Stream; live: string; opened: boolean; onOpen: OpenHandler }) {
+const Row = memo(function Row({
+  stream: s,
+  live,
+  opened,
+  showStatus,
+  onOpen,
+}: {
+  stream: Stream;
+  live: string;
+  opened: boolean;
+  showStatus: boolean;
+  onOpen: OpenHandler;
+}) {
   return (
-    <tr data-opened={opened ? "" : undefined}>
+    <tr data-opened={opened ? "" : undefined} data-offline={s.live === false ? "" : undefined}>
       <td className="person" title={s.name}>
         <a href={`https://www.twitch.tv/${encodeURIComponent(s.login)}`} target="_blank"
           rel="noopener noreferrer"
@@ -158,6 +170,7 @@ const Row = memo(function Row({ stream: s, live, opened, onOpen }: { stream: Str
         >
           {s.name}
         </a>
+        {showStatus && <span className={`status-badge${s.live === false ? "" : " status-badge--live"}`}>{s.live === false ? "Offline" : "Live"}</span>}
         {opened && <span className="opened-badge">Opened</span>}
       </td>
       <td className="num viewers">{formatNumber(s.viewers)}</td>
@@ -181,11 +194,12 @@ type Props = {
   loading: boolean;
   stale: boolean;
   opened: ReadonlySet<string>;
+  showStatus: boolean;
   onOpen: OpenHandler;
   onSort: (key: SortKey) => void;
 };
 
-export const StreamTable = memo(function StreamTable({ rows, now, sort, dir, loading, stale, opened, onOpen, onSort }: Props) {
+export const StreamTable = memo(function StreamTable({ rows, now, sort, dir, loading, stale, opened, showStatus, onOpen, onSort }: Props) {
   const skeleton = loading && rows.length === 0;
   const [nameWidth, setNameWidth] = useState<number | null>(null);
 
@@ -255,7 +269,7 @@ export const StreamTable = memo(function StreamTable({ rows, now, sort, dir, loa
                 ))}
               </tr>
             ))
-          : rows.map((s) => <Row key={s.id} stream={s} live={formatDuration(now - Date.parse(s.startedAt ?? ""))} opened={opened.has(s.id)} onOpen={onOpen} />)}
+          : rows.map((s) => <Row key={s.id} stream={s} live={s.live === false ? "—" : formatDuration(now - Date.parse(s.startedAt ?? ""))} opened={opened.has(s.id)} showStatus={showStatus} onOpen={onOpen} />)}
       </tbody>
     </table>
   );

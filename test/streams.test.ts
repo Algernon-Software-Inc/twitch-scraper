@@ -21,6 +21,7 @@ const loaded = (): StreamsState =>
       facets: new Map([["en", 1]]),
       now: 1,
       updatedAt: "10:00",
+      offlineMore: false,
     }),
     { type: "languages", codes: ["en", "es"] },
   );

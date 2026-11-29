@@ -51,6 +51,7 @@ export type Filters = {
   minFollowers: number | null;
   maxFollowers: number | null;
   hideOpened: boolean;
+  includeOffline: boolean;
   langs: ReadonlySet<string>;
   // null | "any" | "category:casino" | "brand:winline"
   sponsor: string | null;
@@ -58,7 +59,7 @@ export type Filters = {
   dir: SortDir;
 };
 
-export const DEFAULT_FILTERS: Filters = { game: null, min: null, max: null, minFollowers: null, maxFollowers: null, hideOpened: false, langs: new Set(), sponsor: null, sort: "viewers", dir: "desc" };
+export const DEFAULT_FILTERS: Filters = { game: null, min: null, max: null, minFollowers: null, maxFollowers: null, hideOpened: false, includeOffline: false, langs: new Set(), sponsor: null, sort: "viewers", dir: "desc" };
 
 // `totals` counts every loaded streamer per language, so chips keep one order whatever the filters say.
 // `counts` is per language after the viewer and follower ranges but before the language choice,
@@ -139,6 +140,7 @@ export function parseFilters(search: string): Filters {
     minFollowers: bound("fmin"),
     maxFollowers: bound("fmax"),
     hideOpened: q.get("hide") === "1",
+    includeOffline: q.get("offline") === "1",
     langs: new Set((q.get("lang") ?? "").split(",").filter(Boolean)),
     sponsor,
     sort,
@@ -147,7 +149,7 @@ export function parseFilters(search: string): Filters {
 }
 
 // An empty string means "no query", which `history.replaceState` cannot express: callers fall back to the pathname.
-export function filtersToSearch({ game, min, max, minFollowers, maxFollowers, hideOpened, langs, sponsor, sort, dir }: Filters): string {
+export function filtersToSearch({ game, min, max, minFollowers, maxFollowers, hideOpened, includeOffline, langs, sponsor, sort, dir }: Filters): string {
   const q = new URLSearchParams();
   if (game) {
     q.set("game", game.id);
@@ -158,6 +160,7 @@ export function filtersToSearch({ game, min, max, minFollowers, maxFollowers, hi
   if (minFollowers !== null) q.set("fmin", String(minFollowers));
   if (maxFollowers !== null) q.set("fmax", String(maxFollowers));
   if (hideOpened) q.set("hide", "1");
+  if (includeOffline) q.set("offline", "1");
   if (langs.size) q.set("lang", [...langs].join(","));
   if (sponsor) q.set("sponsor", sponsor);
   if (sort !== DEFAULT_FILTERS.sort || dir !== DEFAULT_FILTERS.dir) {

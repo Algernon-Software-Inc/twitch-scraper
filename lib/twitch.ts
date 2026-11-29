@@ -110,31 +110,72 @@ type Enrichment = {
   sources: ContactSource[];
 };
 
+// Channel metadata changes slowly; reuse it across page loads, refreshes and lookups.
+const ENRICHMENT_TTL = 10 * 60_000;
+const ENRICHMENT_LIMIT = 5000;
+const BATCH_SIZE = 25;
+const enrichmentCache = new Map<string, { expiresAt: number; value: Enrichment }>();
+
+function cachedEnrichment(login: string): Enrichment | undefined {
+  const hit = enrichmentCache.get(login);
+  if (!hit) return undefined;
+  if (hit.expiresAt <= Date.now()) {
+    enrichmentCache.delete(login);
+    return undefined;
+  }
+  return hit.value;
+}
+
+function rememberEnrichment(login: string, value: Enrichment) {
+  if (enrichmentCache.size >= ENRICHMENT_LIMIT) {
+    const oldest = enrichmentCache.keys().next().value;
+    if (oldest) enrichmentCache.delete(oldest);
+  }
+  enrichmentCache.set(login, { expiresAt: Date.now() + ENRICHMENT_TTL, value });
+}
+
 // Prefer a normal channel link over a ?direct message link for the Telegram column.
 function telegramFromContacts(contacts: readonly Contact[]): string | null {
   const links = contacts.filter((contact) => contact.kind === "telegram");
   return (links.find((contact) => !contact.direct) ?? links[0])?.value ?? null;
 }
 
+async function fetchChannelBatch(logins: string[]): Promise<ChannelResponse[]> {
+  const res = await fetch(GQL_URL, {
+    method: "POST",
+    headers: {
+      "Client-ID": PUBLIC_WEB_CLIENT_ID,
+      "Content-Type": "application/json",
+      "User-Agent": "twitch-scraper/1.0",
+    },
+    body: JSON.stringify(logins.map((login) => ({ query: CHANNEL_QUERY, variables: { login } }))),
+    signal: AbortSignal.timeout(10_000),
+  });
+  if (!res.ok) throw new Error(`Twitch GraphQL answered HTTP ${res.status}`);
+  const body = (await res.json()) as ChannelResponse[] | { errors?: { message?: string }[] };
+  if (!Array.isArray(body)) throw new Error("Twitch GraphQL rejected the channel batch.");
+  return body;
+}
+
 async function channelExtras(logins: string[]): Promise<Map<string, Enrichment>> {
   const found = new Map<string, Enrichment>();
-  const unique = [...new Set(logins.map((login) => login.toLowerCase()))];
-  for (let i = 0; i < unique.length; i += 25) {
-    const batch = unique.slice(i, i + 25);
-    const res = await fetch(GQL_URL, {
-      method: "POST",
-      headers: {
-        "Client-ID": PUBLIC_WEB_CLIENT_ID,
-        "Content-Type": "application/json",
-        "User-Agent": "twitch-scraper/1.0",
-      },
-      body: JSON.stringify(batch.map((login) => ({ query: CHANNEL_QUERY, variables: { login } }))),
-      signal: AbortSignal.timeout(10_000),
-    });
-    if (!res.ok) throw new Error(`Twitch GraphQL answered HTTP ${res.status}`);
-    const body = (await res.json()) as ChannelResponse[] | { errors?: { message?: string }[] };
-    if (!Array.isArray(body)) throw new Error("Twitch GraphQL rejected the channel batch.");
-    for (const entry of body) {
+  const missing: string[] = [];
+  for (const login of new Set(logins.map((login) => login.toLowerCase()))) {
+    const cached = cachedEnrichment(login);
+    if (cached) found.set(login, cached);
+    else missing.push(login);
+  }
+  if (!missing.length) return found;
+
+  const batches: string[][] = [];
+  for (let i = 0; i < missing.length; i += BATCH_SIZE) batches.push(missing.slice(i, i + BATCH_SIZE));
+  const results = await Promise.allSettled(batches.map(fetchChannelBatch));
+  for (const result of results) {
+    if (result.status === "rejected") {
+      console.error("Could not enrich a channel batch:", result.reason);
+      continue;
+    }
+    for (const entry of result.value) {
       const user = entry.data?.user;
       if (!user?.login) continue;
       const sources: ContactSource[] = [];
@@ -151,14 +192,16 @@ async function channelExtras(logins: string[]): Promise<Map<string, Enrichment>>
         if (text) sources.push({ text });
       }
       const contacts = extractContacts(sources);
-      found.set(user.login.toLowerCase(), {
+      const enrichment: Enrichment = {
         telegram: telegramFromContacts(contacts),
         followers: user.followers?.totalCount ?? null,
         description: user.description ?? null,
         socials,
         panels,
         sources,
-      });
+      };
+      found.set(user.login.toLowerCase(), enrichment);
+      rememberEnrichment(user.login.toLowerCase(), enrichment);
     }
   }
   return found;
@@ -172,56 +215,150 @@ export async function categories(url: URL): Promise<Response> {
   return Response.json(page.data.map(({ id, name }) => ({ id, name })));
 }
 
-export async function streams(url: URL): Promise<Response> {
-  const gameId = url.searchParams.get("game_id") ?? "";
-  const after = url.searchParams.get("after");
-  if (!/^\d+$/.test(gameId)) throw new HttpError(400, "game_id must be a numeric Twitch category id.");
-  if (after !== null && !/^[\w+/=-]{1,1000}$/.test(after)) throw new HttpError(400, "after is not a Twitch cursor.");
-  const params: Record<string, string> = { game_id: gameId, first: "100" };
-  if (after) params.after = after;
-  const page = await helix<HelixStream>("streams", params);
+type Listed = {
+  id: string;
+  login: string;
+  name: string;
+  viewers: number;
+  language: string | null;
+  title: string;
+  startedAt: string | null;
+  tags?: string[];
+  live: boolean;
+};
 
-  let descriptions = new Map<string, string>();
-  try {
-    descriptions = await descriptionsFor(page.data.map((s) => s.user_id));
-  } catch (error) {
-    // A missing description should not retract the stream list.
-    console.error("Could not fetch channel descriptions:", error);
-  }
-
+// Adds followers, contacts and sponsors to a page of channels, live or not.
+async function enrich(items: Listed[]): Promise<Stream[]> {
   let extras = new Map<string, Enrichment>();
   try {
-    extras = await channelExtras(page.data.map((s) => s.user_login));
+    extras = await channelExtras(items.map((s) => s.login));
   } catch (error) {
     console.error("Could not fetch channel followers and social links:", error);
   }
 
-  return Response.json({
-    streams: page.data.map((s): Stream => {
-      const extra = extras.get(s.user_login.toLowerCase());
-      const description = descriptions.get(s.user_id);
-      const sources = [...(extra?.sources ?? [])];
-      if (description && description !== extra?.description) sources.push({ text: description, website: true });
-      if (s.title) sources.push({ text: s.title });
-      const contacts = extractContacts(sources);
-      const sponsors = matchSponsors([...sources.map((source) => source.text ?? ""), ...(s.tags ?? [])]);
-      return {
-        id: s.user_id,
-        login: s.user_login,
-        name: s.user_name,
-        viewers: s.viewer_count,
-        language: s.language,
-        title: s.title,
-        startedAt: s.started_at,
-        telegram: telegramFromContacts(contacts) ?? telegramFromDescription(description) ?? extra?.telegram ?? null,
-        followers: extra?.followers ?? null,
-        contacts,
-        sponsors,
-        tags: s.tags,
-      };
-    }),
-    cursor: page.pagination?.cursor ?? null,
+  // Helix descriptions are only a fallback for when Twitch's GraphQL is unavailable.
+  let descriptions = new Map<string, string>();
+  if (!extras.size) {
+    try {
+      descriptions = await descriptionsFor(items.map((s) => s.id));
+    } catch (error) {
+      console.error("Could not fetch channel descriptions:", error);
+    }
+  }
+
+  return items.map((s): Stream => {
+    const extra = extras.get(s.login.toLowerCase());
+    const description = extra?.description ?? descriptions.get(s.id);
+    const sources = [...(extra?.sources ?? [])];
+    if (!extra?.description && description) sources.push({ text: description, website: true });
+    if (s.title) sources.push({ text: s.title });
+    const contacts = extractContacts(sources);
+    const sponsors = matchSponsors([...sources.map((source) => source.text ?? ""), ...(s.tags ?? [])]);
+    return {
+      id: s.id,
+      login: s.login,
+      name: s.name,
+      viewers: s.viewers,
+      language: s.language,
+      title: s.title,
+      startedAt: s.startedAt,
+      live: s.live,
+      telegram: telegramFromContacts(contacts) ?? telegramFromDescription(description) ?? extra?.telegram ?? null,
+      followers: extra?.followers ?? null,
+      contacts,
+      sponsors,
+      tags: s.tags,
+    };
   });
+}
+
+type HelixChannel = {
+  id: string;
+  broadcaster_login: string;
+  display_name: string;
+  broadcaster_language: string;
+  game_id: string;
+  is_live: boolean;
+  title: string;
+  tags?: string[];
+};
+
+// Twitch cannot list offline channels by category. Channel search can include them (live_only=false),
+// but needs a text query, so search the category's name and keep the channels whose last category matches.
+async function offlineStreams(gameId: string, query: string, after: string | null): Promise<Response> {
+  const params: Record<string, string> = { query, first: "100", live_only: "false" };
+  if (after) params.after = after;
+  const page = await helix<HelixChannel>("search/channels", params);
+  const offline = page.data.filter((c) => c.game_id === gameId && !c.is_live);
+  const streams = await enrich(
+    offline.map((c) => ({
+      id: c.id,
+      login: c.broadcaster_login,
+      name: c.display_name,
+      viewers: 0,
+      language: c.broadcaster_language || null,
+      title: c.title,
+      startedAt: null,
+      tags: c.tags,
+      live: false,
+    })),
+  );
+  return Response.json({ streams, cursor: page.pagination?.cursor ?? null });
+}
+
+export async function streams(url: URL): Promise<Response> {
+  const key = url.pathname + url.search;
+  const hit = streamsCache.get(key);
+  if (hit && hit.expiresAt > Date.now()) {
+    return new Response(hit.body, { headers: { "Content-Type": "application/json" } });
+  }
+  const response = await buildStreams(url);
+  const body = await response.text();
+  if (response.ok) {
+    if (streamsCache.size >= STREAMS_LIMIT) {
+      const oldest = streamsCache.keys().next().value;
+      if (oldest) streamsCache.delete(oldest);
+    }
+    streamsCache.set(key, { expiresAt: Date.now() + STREAMS_TTL, body });
+  }
+  return new Response(body, {
+    status: response.status,
+    headers: { "Content-Type": response.headers.get("content-type") ?? "application/json" },
+  });
+}
+
+// Live pages are reused briefly: a refresh should not re-walk every cursor or re-enrich every channel.
+const STREAMS_TTL = 30_000;
+const STREAMS_LIMIT = 300;
+const streamsCache = new Map<string, { expiresAt: number; body: string }>();
+
+async function buildStreams(url: URL): Promise<Response> {
+  const gameId = url.searchParams.get("game_id") ?? "";
+  const after = url.searchParams.get("after");
+  if (!/^\d+$/.test(gameId)) throw new HttpError(400, "game_id must be a numeric Twitch category id.");
+  if (after !== null && !/^[\w+/=-]{1,1000}$/.test(after)) throw new HttpError(400, "after is not a Twitch cursor.");
+  if (url.searchParams.get("offline") === "1") {
+    const query = (url.searchParams.get("q") ?? "").trim().slice(0, 100);
+    if (!query) throw new HttpError(400, "q must be the category name when offline=1.");
+    return offlineStreams(gameId, query, after);
+  }
+  const params: Record<string, string> = { game_id: gameId, first: "100" };
+  if (after) params.after = after;
+  const page = await helix<HelixStream>("streams", params);
+  const streams = await enrich(
+    page.data.map((s) => ({
+      id: s.user_id,
+      login: s.user_login,
+      name: s.user_name,
+      viewers: s.viewer_count,
+      language: s.language,
+      title: s.title,
+      startedAt: s.started_at,
+      tags: s.tags,
+      live: true,
+    })),
+  );
+  return Response.json({ streams, cursor: page.pagination?.cursor ?? null });
 }
 
 export type ChannelProfile = {

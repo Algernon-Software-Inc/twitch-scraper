@@ -28,7 +28,8 @@ main { display: grid; gap: var(--space-md); padding-block: var(--space-sm) var(-
 /* Filters: one toolbar row */
 .controls {
   display: grid;
-  position: relative;
+  position: sticky;
+  top: 0;
   z-index: var(--z-sticky-nav);
   grid-template-columns: minmax(0, 1fr) minmax(0, 8rem) minmax(0, 8rem) minmax(0, 8rem) minmax(0, 8rem) minmax(0, 10rem) minmax(0, 12rem);
   grid-template-areas: "category min max fmin fmax sponsor langs" "hide hide hide hide hide hide hide" "viewers-help viewers-help viewers-help viewers-help viewers-help viewers-help viewers-help";
@@ -46,7 +47,7 @@ main { display: grid; gap: var(--space-md); padding-block: var(--space-sm) var(-
 .f-fmax { grid-area: fmax; }
 .f-langs { grid-area: langs; }
 .f-sponsor { grid-area: sponsor; }
-.f-hide { grid-area: hide; margin-top: var(--space-sm); }
+.f-hide { display: flex; flex-wrap: wrap; gap: var(--space-xs) var(--space-lg); grid-area: hide; margin-top: var(--space-sm); }
 .h-viewers { grid-area: viewers-help; }
 .field { min-width: 0; }
 .label, label { display: block; margin: 0 0 var(--space-xs); padding: 0; font-size: var(--text-sm); font-weight: 500; color: var(--color-muted); }
@@ -167,6 +168,7 @@ main { display: grid; gap: var(--space-md); padding-block: var(--space-sm) var(-
 .notice .btn { margin-top: var(--space-xs); }
 .notice:has(+ .ledger:not([hidden])) { padding-block: var(--space-md); }
 
+.more-actions { display: flex; justify-content: center; padding-top: var(--space-lg); }
 .more-sentinel { padding-block: var(--space-lg) var(--space-xl); text-align: center; color: var(--color-muted); }
 .more-sentinel p { margin: 0; }
 .ledger { width: 100%; margin-top: var(--space-md); table-layout: fixed; border-collapse: separate; border-spacing: 0; }
@@ -180,7 +182,7 @@ main { display: grid; gap: var(--space-md); padding-block: var(--space-sm) var(-
 .ledger th, .ledger td { padding: var(--space-xs) var(--space-md); border-bottom: var(--rule-hair) solid var(--color-rule); overflow: hidden; text-align: left; text-overflow: ellipsis; white-space: nowrap; }
 .ledger th:first-child, .ledger td:first-child { padding-left: 0; }
 .ledger th:last-child, .ledger td:last-child { padding-right: 0; }
-.ledger thead { position: sticky; top: 0; z-index: var(--z-sticky); }
+.ledger thead { position: sticky; top: var(--controls-h, 0px); z-index: var(--z-sticky); }
 .ledger th { height: 2.5rem; padding-block: 0; overflow: visible; border-bottom-color: var(--color-rule-2); background: var(--color-paper); font-size: var(--text-sm); font-weight: 500; color: var(--color-muted); }
 .ledger .num { text-align: right; }
 .ledger td.num { font-family: var(--font-outlier); font-size: var(--text-sm); font-variant-numeric: tabular-nums slashed-zero; }
@@ -208,6 +210,9 @@ main { display: grid; gap: var(--space-md); padding-block: var(--space-sm) var(-
 @media (hover: hover) { .ledger td.person a:hover, .ledger td.contacts-cell a:hover { text-decoration: underline; } }
 .ledger tr[data-opened] td { color: var(--color-muted); }
 .ledger tr[data-opened] td.viewers, .ledger tr[data-opened] td.person a, .ledger tr[data-opened] td.contacts-cell a { color: var(--color-muted); }
+.status-badge { margin-left: var(--space-xs); padding: 0 var(--space-xs); border-radius: var(--radius-chip); background: var(--color-paper-3); font-size: var(--text-sm); color: var(--color-muted); }
+.status-badge--live { background: var(--color-cool-soft); color: var(--color-cool); }
+.ledger tr[data-offline] td.person a { color: var(--color-muted); }
 .opened-badge { margin-left: var(--space-xs); padding: 0 var(--space-xs); border: var(--rule-hair) solid var(--color-rule-2); border-radius: var(--radius-chip); font-size: var(--text-sm); color: var(--color-muted); }
 .ledger td.title { color: var(--color-ink-2); }
 .ledger tbody { transition: opacity var(--dur-short) var(--ease-out); }
@@ -235,7 +240,9 @@ main { display: grid; gap: var(--space-md); padding-block: var(--space-sm) var(-
 .skeleton td:nth-child(8) .ghost { width: 85%; }
 
 @media (max-width: 60rem) {
+  .ledger thead { top: 0; }
   .controls {
+    position: relative;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     grid-template-areas: "category category" "min max" "fmin fmax" "sponsor langs" "hide hide" "viewers-help viewers-help";
     row-gap: var(--space-sm);

@@ -9,6 +9,7 @@ test("a shared link restores the filters it was written from", () => {
     minFollowers: 1000,
     maxFollowers: 250000,
     hideOpened: true,
+    includeOffline: true,
     langs: new Set(["en", "pt"]),
     sponsor: "category:casino",
     sort: "name",

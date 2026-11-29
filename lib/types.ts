@@ -40,6 +40,8 @@ export type Stream = {
   language: string | null;
   title: string;
   startedAt: string | null;
+  // False for a channel that is offline right now; absent means live.
+  live?: boolean;
   // The Selenium sidecar does not look up Telegram links, so it omits this.
   telegram?: string | null;
   // Helix only; null when Twitch did not report it.

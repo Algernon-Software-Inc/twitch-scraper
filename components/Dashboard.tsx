@@ -29,7 +29,7 @@ import { canLoadMore, useStreams } from "./useStreams";
 
 export function Dashboard() {
   const [filters, setFilters] = useState<Filters>(DEFAULT_FILTERS);
-  const { game, min, max, minFollowers, maxFollowers, hideOpened, langs, sponsor, sort, dir } = filters;
+  const { game, min, max, minFollowers, maxFollowers, hideOpened, includeOffline, langs, sponsor, sort, dir } = filters;
   // The URL is only known in the browser, so the results stay blank until it has been read.
   const [ready, setReady] = useState(false);
   const fromUrl = useRef<Filters | null>(null);
@@ -42,7 +42,8 @@ export function Dashboard() {
   const openedRef = useRef(opened);
   openedRef.current = opened;
   const categoryInput = useRef<HTMLInputElement>(null);
-  const { state, load, loadMore, reloadFiltered } = useStreams(game, langs);
+  const controls = useRef<HTMLFormElement>(null);
+  const { state, load, loadMore, loadMoreOffline, reloadFiltered } = useStreams(game, langs, includeOffline);
 
   useEffect(() => {
     const parsed = parseFilters(window.location.search);
@@ -52,6 +53,17 @@ export function Dashboard() {
     setReady(true);
     void load(parsed);
   }, [load]);
+
+  // The table header sticks just under the filter panel, so it needs the panel's height.
+  useEffect(() => {
+    const panel = controls.current;
+    if (!panel) return;
+    const publish = () => document.documentElement.style.setProperty("--controls-h", `${panel.offsetHeight}px`);
+    publish();
+    const observer = new ResizeObserver(publish);
+    observer.observe(panel);
+    return () => observer.disconnect();
+  }, []);
 
   useEffect(() => {
     fetch("/api/opened")
@@ -171,6 +183,11 @@ export function Dashboard() {
     setLangEdits((n) => n + 1);
   }, []);
 
+  const toggleOffline = (checked: boolean) => {
+    setFilters((f) => ({ ...f, includeOffline: checked }));
+    void load({ game, langs, includeOffline: checked });
+  };
+
   const sortBy = useCallback((key: SortKey) => {
     setFilters((f) => (f.sort === key ? { ...f, dir: f.dir === "asc" ? "desc" : "asc" } : { ...f, sort: key, dir: DEFAULT_DIR[key] }));
   }, []);
@@ -225,7 +242,7 @@ export function Dashboard() {
         </noscript>
 
         <h2 className="visually-hidden">Filters</h2>
-        <form className="controls" id="filters" noValidate>
+        <form className="controls" id="filters" ref={controls} noValidate>
           <CategoryPicker selected={game} onSelect={choose} inputRef={categoryInput} />
           <RangeFields key={rangeKey} noun="viewers" prefix="" helpId="viewers-help" min={min} max={max} invalid={invalidRange} onChange={setRange} />
           <RangeFields
@@ -254,6 +271,9 @@ export function Dashboard() {
             onChange={(value) => setFilters((f) => ({ ...f, sponsor: value }))}
           />
           <div className="field f-hide">
+            <label className="check">
+              <input type="checkbox" checked={includeOffline} onChange={(event) => toggleOffline(event.target.checked)} /> Include streamers who are offline now
+            </label>
             <label className="check">
               <input
                 type="checkbox"
@@ -285,7 +305,14 @@ export function Dashboard() {
           />
           <Notice note={note} onAction={onNoticeAction} />
           {(skeleton || view.shown.length > 0) && (
-            <StreamTable rows={view.shown} now={state.now} sort={sort} dir={dir} loading={loading} stale={state.refreshing} opened={opened} onOpen={markOpened} onSort={sortBy} />
+            <StreamTable rows={view.shown} now={state.now} sort={sort} dir={dir} loading={loading} stale={state.refreshing} opened={opened} showStatus={includeOffline} onOpen={markOpened} onSort={sortBy} />
+          )}
+          {(state.offlineMore || canLoadMore(state, game, langs)) && (
+            <div className="more-actions">
+              <button type="button" className="btn" onClick={() => void (state.offlineMore ? loadMoreOffline() : loadMore())} disabled={loading} aria-busy={loading}>
+                {loading ? "Loading…" : state.offlineMore ? "Search for more offline streamers" : "Load more"}
+              </button>
+            </div>
           )}
           <MoreSentinel
             visible={moreVisible}
