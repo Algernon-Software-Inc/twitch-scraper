@@ -2,6 +2,34 @@
 
 export type Category = { id: string; name: string };
 
+export type ContactKind =
+  | "email"
+  | "telegram"
+  | "discord"
+  | "vk"
+  | "youtube"
+  | "boosty"
+  | "donationalerts"
+  | "memealerts"
+  | "instagram"
+  | "tiktok"
+  | "kick"
+  | "vkplay"
+  | "steam"
+  | "website";
+
+export type Contact = {
+  kind: ContactKind;
+  // An email address, or a canonical https URL.
+  value: string;
+  // The Twitch social-link title, when the contact came from one.
+  label: string | null;
+  // Telegram ?direct links open the channel's direct messages.
+  direct?: boolean;
+};
+
+export type Sponsor = { id: string; name: string };
+
 export type Stream = {
   id: string;
   login: string;
@@ -12,6 +40,12 @@ export type Stream = {
   startedAt: string | null;
   // The Selenium sidecar does not look up Telegram links, so it omits this.
   telegram?: string | null;
+  // Helix only; null when Twitch did not report it.
+  followers?: number | null;
+  // Enriched from the channel description, social links and panels.
+  contacts?: Contact[];
+  sponsors?: Sponsor[];
+  tags?: string[];
 };
 
 // "helix" is the official API; the others are the Python sidecar's scrapers,

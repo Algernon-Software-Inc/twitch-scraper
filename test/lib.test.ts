@@ -20,7 +20,7 @@ test("a streamer seen on two pages is kept once, with the latest count", () => {
 
 test("viewer range applies first; language counts ignore the language choice and totals ignore the range", () => {
   const all = [stream("a", 500, "en"), stream("b", 120, "es"), stream("c", 80, "es"), stream("d", 10, "en")];
-  const { shown, counts, totals } = applyFilters(all, { min: 50, max: 400, langs: new Set(["es"]) });
+  const { shown, counts, totals } = applyFilters(all, { min: 50, max: 400, minFollowers: null, maxFollowers: null, langs: new Set(["es"]) });
   expect(shown.map((s) => s.id)).toEqual(["b", "c"]);
   expect(Object.fromEntries(counts)).toEqual({ es: 2 });
   expect(Object.fromEntries(totals)).toEqual({ en: 2, es: 2 });
@@ -38,7 +38,16 @@ test("missing language and start time render explicitly instead of NaN or null",
 
 test("streams without a language group under unknown", () => {
   const all = [{ ...stream("a", 10), language: null }];
-  const { shown, counts } = applyFilters(all, { min: null, max: null, langs: new Set(["unknown"]) });
+  const { shown, counts } = applyFilters(all, { min: null, max: null, minFollowers: null, maxFollowers: null, langs: new Set(["unknown"]) });
   expect(shown.map((s) => s.id)).toEqual(["a"]);
   expect(Object.fromEntries(counts)).toEqual({ unknown: 1 });
+});
+
+test("follower bounds drop streamers outside them and those with an unknown count", () => {
+  const all = [{ ...stream("a", 10), followers: 500 }, { ...stream("b", 10), followers: 5000 }, stream("c", 10)];
+  const run = (minFollowers: number | null, maxFollowers: number | null) =>
+    applyFilters(all, { min: null, max: null, minFollowers, maxFollowers, langs: new Set() }).shown.map((s) => s.id);
+  expect(run(1000, null)).toEqual(["b"]);
+  expect(run(null, 1000)).toEqual(["a"]);
+  expect(run(null, null)).toEqual(["a", "b", "c"]);
 });

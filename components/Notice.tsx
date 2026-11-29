@@ -31,7 +31,7 @@ export function describeNotice(game: Category | null, state: StreamsState, langs
     return { head: `Nobody is live in ${game.name}.`, body: "Streamers appear here as soon as a channel goes live in this category.", action: "retry", label: "Refresh" };
   }
   if (phase === "done" && !shown) {
-    return { head: "No streamers match these filters.", body: "Lower the minimum viewers or clear the language selection.", action: "clear", label: "Clear filters" };
+    return { head: "No streamers match these filters.", body: "Loosen the viewer or follower range or clear the language selection.", action: "clear", label: "Clear filters" };
   }
   if (phase === "done" && serverFiltered(state.source) && !state.complete) {
     const cap = state.perLanguageLimit;

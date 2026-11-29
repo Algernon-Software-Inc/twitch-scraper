@@ -1,6 +1,8 @@
 import { HttpError } from "./route";
+import { extractContacts, type ContactSource } from "./contacts";
+import { matchSponsors } from "./sponsors";
 import { telegramFromDescription } from "./telegram";
-import type { Category, Stream } from "./types";
+import type { Category, Contact, Sponsor, Stream } from "./types";
 
 function requireEnv(name: string): string {
   const value = process.env[name];
@@ -12,12 +14,23 @@ function requireEnv(name: string): string {
 
 const GQL_URL = "https://gql.twitch.tv/gql";
 const PUBLIC_WEB_CLIENT_ID = "kimne78kx3ncx6brgo4mv6wki5h1ko";
-const SOCIAL_QUERY = "query($login:String!){user(login:$login){login channel{socialMedias{url name}}}}";
+const CHANNEL_QUERY = `query($login:String!){user(login:$login){login description followers{totalCount} channel{socialMedias{name title url}} panels{... on DefaultPanel{title description linkURL imageURL}}}}`;
 
 type Page<T> = { data: T[]; pagination?: { cursor?: string } };
 type User = { id: string; description?: string };
-type SocialResponse = {
-  data?: { user?: { login?: string; channel?: { socialMedias?: { url?: string }[] } } };
+type ProfileUser = { id: string; login: string; display_name: string; description?: string; created_at?: string; profile_image_url?: string };
+type Social = { name?: string | null; title?: string | null; url?: string | null };
+type Panel = { title?: string | null; description?: string | null; linkURL?: string | null; imageURL?: string | null };
+type ChannelResponse = {
+  data?: {
+    user?: {
+      login?: string;
+      description?: string;
+      followers?: { totalCount?: number };
+      channel?: { socialMedias?: Social[] };
+      panels?: Panel[];
+    };
+  };
 };
 type HelixStream = {
   user_id: string;
@@ -26,6 +39,7 @@ type HelixStream = {
   viewer_count: number;
   language: string;
   title: string;
+  tags?: string[];
   started_at: string;
 };
 
@@ -87,8 +101,23 @@ async function descriptionsFor(ids: string[]): Promise<Map<string, string>> {
   return descriptions;
 }
 
-async function socialTelegrams(logins: string[]): Promise<Map<string, string>> {
-  const found = new Map<string, string>();
+type Enrichment = {
+  telegram: string | null;
+  followers: number | null;
+  description: string | null;
+  socials: Social[];
+  panels: Panel[];
+  sources: ContactSource[];
+};
+
+// Prefer a normal channel link over a ?direct message link for the Telegram column.
+function telegramFromContacts(contacts: readonly Contact[]): string | null {
+  const links = contacts.filter((contact) => contact.kind === "telegram");
+  return (links.find((contact) => !contact.direct) ?? links[0])?.value ?? null;
+}
+
+async function channelExtras(logins: string[]): Promise<Map<string, Enrichment>> {
+  const found = new Map<string, Enrichment>();
   const unique = [...new Set(logins.map((login) => login.toLowerCase()))];
   for (let i = 0; i < unique.length; i += 25) {
     const batch = unique.slice(i, i + 25);
@@ -99,22 +128,37 @@ async function socialTelegrams(logins: string[]): Promise<Map<string, string>> {
         "Content-Type": "application/json",
         "User-Agent": "twitch-scraper/1.0",
       },
-      body: JSON.stringify(batch.map((login) => ({ query: SOCIAL_QUERY, variables: { login } }))),
+      body: JSON.stringify(batch.map((login) => ({ query: CHANNEL_QUERY, variables: { login } }))),
       signal: AbortSignal.timeout(10_000),
     });
     if (!res.ok) throw new Error(`Twitch GraphQL answered HTTP ${res.status}`);
-    const body = (await res.json()) as SocialResponse[] | { errors?: { message?: string }[] };
-    if (!Array.isArray(body)) throw new Error("Twitch GraphQL rejected the social-links batch.");
+    const body = (await res.json()) as ChannelResponse[] | { errors?: { message?: string }[] };
+    if (!Array.isArray(body)) throw new Error("Twitch GraphQL rejected the channel batch.");
     for (const entry of body) {
       const user = entry.data?.user;
       if (!user?.login) continue;
-      for (const social of user.channel?.socialMedias ?? []) {
-        const link = telegramFromDescription(social.url);
-        if (link) {
-          found.set(user.login.toLowerCase(), link);
-          break;
-        }
+      const sources: ContactSource[] = [];
+      if (user.description) sources.push({ text: user.description, website: true });
+      const socials = user.channel?.socialMedias ?? [];
+      for (const social of socials) {
+        if (social.url) sources.push({ text: social.url, label: social.title ?? social.name ?? null });
       }
+      const panels = user.panels ?? [];
+      for (const panel of panels) {
+        const text = [panel.title, panel.description, panel.linkURL, panel.imageURL]
+          .filter((part): part is string => Boolean(part))
+          .join("\n");
+        if (text) sources.push({ text });
+      }
+      const contacts = extractContacts(sources);
+      found.set(user.login.toLowerCase(), {
+        telegram: telegramFromContacts(contacts),
+        followers: user.followers?.totalCount ?? null,
+        description: user.description ?? null,
+        socials,
+        panels,
+        sources,
+      });
     }
   }
   return found;
@@ -145,24 +189,23 @@ export async function streams(url: URL): Promise<Response> {
     console.error("Could not fetch channel descriptions:", error);
   }
 
-  const telegrams = new Map<string, string>();
-  for (const stream of page.data) {
-    const link = telegramFromDescription(descriptions.get(stream.user_id));
-    if (link) telegrams.set(stream.user_login, link);
-  }
-  const missing = page.data.map((s) => s.user_login).filter((login) => !telegrams.has(login));
-  if (missing.length) {
-    try {
-      const socials = await socialTelegrams(missing);
-      for (const [login, link] of socials) telegrams.set(login, link);
-    } catch (error) {
-      console.error("Could not fetch channel social links:", error);
-    }
+  let extras = new Map<string, Enrichment>();
+  try {
+    extras = await channelExtras(page.data.map((s) => s.user_login));
+  } catch (error) {
+    console.error("Could not fetch channel followers and social links:", error);
   }
 
   return Response.json({
-    streams: page.data.map(
-      (s): Stream => ({
+    streams: page.data.map((s): Stream => {
+      const extra = extras.get(s.user_login.toLowerCase());
+      const description = descriptions.get(s.user_id);
+      const sources = [...(extra?.sources ?? [])];
+      if (description && description !== extra?.description) sources.push({ text: description, website: true });
+      if (s.title) sources.push({ text: s.title });
+      const contacts = extractContacts(sources);
+      const sponsors = matchSponsors([...sources.map((source) => source.text ?? ""), ...(s.tags ?? [])]);
+      return {
         id: s.user_id,
         login: s.user_login,
         name: s.user_name,
@@ -170,9 +213,70 @@ export async function streams(url: URL): Promise<Response> {
         language: s.language,
         title: s.title,
         startedAt: s.started_at,
-        telegram: telegrams.get(s.user_login) ?? null,
-      }),
-    ),
+        telegram: telegramFromContacts(contacts) ?? telegramFromDescription(description) ?? extra?.telegram ?? null,
+        followers: extra?.followers ?? null,
+        contacts,
+        sponsors,
+        tags: s.tags,
+      };
+    }),
     cursor: page.pagination?.cursor ?? null,
   });
+}
+
+export type ChannelProfile = {
+  login: string;
+  id: string;
+  name: string;
+  description: string | null;
+  createdAt: string | null;
+  profileImageUrl: string | null;
+  followers: number | null;
+  contacts: Contact[];
+  sponsors: Sponsor[];
+  socials: Social[];
+  panels: Panel[];
+  tags: string[];
+  live: { title: string; viewers: number; startedAt: string } | null;
+};
+
+// A single channel lookup for the CRM: works whether the channel is live or not.
+export async function channelProfile(login: string): Promise<ChannelProfile> {
+  const normalized = login.trim().toLowerCase();
+  if (!/^[a-z0-9_]{2,30}$/.test(normalized)) throw new HttpError(400, "login must be a Twitch channel name.");
+  const [extras, page, livePage] = await Promise.all([
+    channelExtras([normalized]).catch((error) => {
+      console.error("Could not enrich the channel:", error);
+      return new Map<string, Enrichment>();
+    }),
+    helix<ProfileUser>("users", { login: normalized }),
+    helix<HelixStream>("streams", { user_login: normalized }).catch((): Page<HelixStream> => ({ data: [] })),
+  ]);
+  const user = page.data[0];
+  if (!user) throw new HttpError(404, `No Twitch channel named ${normalized}.`);
+  const extra = extras.get(normalized);
+  const live = livePage.data[0];
+  const sources = [...(extra?.sources ?? [])];
+  if (live?.title) sources.push({ text: live.title });
+  const contacts = extractContacts(sources);
+  const sponsors = matchSponsors([...sources.map((source) => source.text ?? ""), ...(live?.tags ?? [])]);
+  return {
+    login: user.login,
+    id: user.id,
+    name: user.display_name,
+    description: user.description ?? extra?.description ?? null,
+    createdAt: user.created_at ?? null,
+    profileImageUrl: user.profile_image_url ?? null,
+    followers: extra?.followers ?? null,
+    contacts,
+    sponsors,
+    socials: extra?.socials ?? [],
+    panels: extra?.panels ?? [],
+    tags: live?.tags ?? [],
+    live: live ? { title: live.title, viewers: live.viewer_count, startedAt: live.started_at } : null,
+  };
+}
+
+export async function channel(url: URL): Promise<Response> {
+  return Response.json(await channelProfile(url.searchParams.get("login") ?? ""));
 }

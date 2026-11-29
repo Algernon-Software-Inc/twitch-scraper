@@ -1,10 +1,10 @@
 // Pure dashboard logic. No DOM access, so `bun test` can import it.
 import type { Category, Source, Stream } from "./types";
 
-export type SortKey = "viewers" | "live" | "name" | "language";
+export type SortKey = "viewers" | "followers" | "live" | "name" | "language";
 export type SortDir = "asc" | "desc";
 
-export const DEFAULT_DIR: Record<SortKey, SortDir> = { viewers: "desc", live: "desc", name: "asc", language: "asc" };
+export const DEFAULT_DIR: Record<SortKey, SortDir> = { viewers: "desc", followers: "desc", live: "desc", name: "asc", language: "asc" };
 
 // Language pages the sidecar can select, assumed until /api/languages answers.
 export const SIDECAR_LANGUAGES = 34;
@@ -47,18 +47,29 @@ export type Filters = {
   game: Category | null;
   min: number | null;
   max: number | null;
+  minFollowers: number | null;
+  maxFollowers: number | null;
+  hideOpened: boolean;
   langs: ReadonlySet<string>;
   sort: SortKey;
   dir: SortDir;
 };
 
-export const DEFAULT_FILTERS: Filters = { game: null, min: null, max: null, langs: new Set(), sort: "viewers", dir: "desc" };
+export const DEFAULT_FILTERS: Filters = { game: null, min: null, max: null, minFollowers: null, maxFollowers: null, hideOpened: false, langs: new Set(), sort: "viewers", dir: "desc" };
 
 // `totals` counts every loaded streamer per language, so chips keep one order whatever the filters say.
-// `counts` is per language after the viewer range but before the language choice,
+// `counts` is per language after the viewer and follower ranges but before the language choice,
 // so a chip shows how many streamers it would add.
-export function applyFilters(all: readonly Stream[], { min, max, langs }: Pick<Filters, "min" | "max" | "langs">) {
-  const inView = all.filter((s) => (min == null || s.viewers >= min) && (max == null || s.viewers <= max));
+export function applyFilters(
+  all: readonly Stream[],
+  { min, max, minFollowers, maxFollowers, langs }: Pick<Filters, "min" | "max" | "minFollowers" | "maxFollowers" | "langs">,
+  hidden?: ReadonlySet<string>,
+) {
+  // A streamer whose follower count is unknown cannot satisfy a follower bound.
+  const followersOk = (s: Stream) =>
+    (minFollowers == null && maxFollowers == null) ||
+    (s.followers != null && (minFollowers == null || s.followers >= minFollowers) && (maxFollowers == null || s.followers <= maxFollowers));
+  const inView = all.filter((s) => (min == null || s.viewers >= min) && (max == null || s.viewers <= max) && followersOk(s) && !hidden?.has(s.id));
   return {
     shown: langs.size ? inView.filter((s) => langs.has(s.language || "unknown")) : inView,
     counts: tally(inView),
@@ -68,6 +79,7 @@ export function applyFilters(all: readonly Stream[], { min, max, langs }: Pick<F
 
 const compare: Record<SortKey, (a: Stream, b: Stream) => number> = {
   viewers: (a, b) => a.viewers - b.viewers,
+  followers: (a, b) => (a.followers ?? -1) - (b.followers ?? -1),
   name: (a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }),
   language: (a, b) => languageName(a.language).localeCompare(languageName(b.language)),
   // An earlier start means a longer stream, so ascending is shortest first.
@@ -106,6 +118,9 @@ export function parseFilters(search: string): Filters {
     game: /^\d+$/.test(game) ? { id: game, name: q.get("name") || game } : null,
     min: bound("min"),
     max: bound("max"),
+    minFollowers: bound("fmin"),
+    maxFollowers: bound("fmax"),
+    hideOpened: q.get("hide") === "1",
     langs: new Set((q.get("lang") ?? "").split(",").filter(Boolean)),
     sort,
     dir: dirParam === "asc" || dirParam === "desc" ? dirParam : DEFAULT_DIR[sort],
@@ -113,7 +128,7 @@ export function parseFilters(search: string): Filters {
 }
 
 // An empty string means "no query", which `history.replaceState` cannot express: callers fall back to the pathname.
-export function filtersToSearch({ game, min, max, langs, sort, dir }: Filters): string {
+export function filtersToSearch({ game, min, max, minFollowers, maxFollowers, hideOpened, langs, sort, dir }: Filters): string {
   const q = new URLSearchParams();
   if (game) {
     q.set("game", game.id);
@@ -121,6 +136,9 @@ export function filtersToSearch({ game, min, max, langs, sort, dir }: Filters): 
   }
   if (min !== null) q.set("min", String(min));
   if (max !== null) q.set("max", String(max));
+  if (minFollowers !== null) q.set("fmin", String(minFollowers));
+  if (maxFollowers !== null) q.set("fmax", String(maxFollowers));
+  if (hideOpened) q.set("hide", "1");
   if (langs.size) q.set("lang", [...langs].join(","));
   if (sort !== DEFAULT_FILTERS.sort || dir !== DEFAULT_FILTERS.dir) {
     q.set("sort", sort);

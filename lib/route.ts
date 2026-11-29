@@ -23,17 +23,26 @@ async function proxyToSidecar(url: URL): Promise<Response> {
   });
 }
 
+async function respond(helix: (url: URL) => Promise<Response>, url: URL): Promise<Response> {
+  try {
+    return await helix(url);
+  } catch (error) {
+    if (error instanceof HttpError) return Response.json({ error: error.message }, { status: error.status });
+    console.error(error);
+    return Response.json({ error: "Could not reach Twitch. Check your connection and try again." }, { status: 502 });
+  }
+}
+
 // Wraps a Helix handler as a GET route. The Selenium sidecar owns Twitch data
 // when DATA_SOURCE=sidecar, so that mode forwards the request and needs no app credentials.
 export function route(helix: (url: URL) => Promise<Response>) {
   return async (request: Request): Promise<Response> => {
     const url = new URL(request.url);
-    try {
-      return process.env.DATA_SOURCE === "sidecar" ? await proxyToSidecar(url) : await helix(url);
-    } catch (error) {
-      if (error instanceof HttpError) return Response.json({ error: error.message }, { status: error.status });
-      console.error(error);
-      return Response.json({ error: "Could not reach Twitch. Check your connection and try again." }, { status: 502 });
-    }
+    return process.env.DATA_SOURCE === "sidecar" ? proxyToSidecar(url) : respond(helix, url);
   };
+}
+
+// Bypasses the sidecar: for endpoints the sidecar does not implement.
+export function directRoute(handler: (url: URL) => Promise<Response>) {
+  return async (request: Request): Promise<Response> => respond(handler, new URL(request.url));
 }
