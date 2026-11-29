@@ -1,0 +1,257 @@
+import { useCallback, useEffect, useReducer, useRef } from "react";
+import { api, errorMessage } from "@/lib/api";
+import { addStreams, serverFiltered, SIDECAR_LANGUAGES, tally } from "@/lib/dashboard";
+import type { Category, Source, Stream, StreamsPage } from "@/lib/types";
+
+export type Phase = "idle" | "loading" | "done" | "error";
+
+export type StreamsState = {
+  streams: ReadonlyMap<string, Stream>; // streamer id -> stream, the rows on screen
+  now: number; // when `streams` last changed, so "live for" stays consistent with the rows
+  loadedGame: string; // id of the category `streams` belongs to
+  refreshing: boolean; // reloading the category already on screen: keep its rows until the new load is whole
+  found: number; // streamers fetched so far by the load in flight
+  phase: Phase;
+  error: string;
+  updatedAt: string;
+  source: Source;
+  complete: boolean; // false when the data source can only return its first page
+  languageFacets: ReadonlyMap<string, number>; // all languages from the last unfiltered load, so chips stay usable with server filtering
+  languages: readonly string[]; // every language the sidecar can select; empty in Helix mode
+  loadedLanguages: ReadonlySet<string>; // language pages fetched by Load more, so repeats do not refetch
+  perLanguageLimit: number; // first-page cap reported by the sidecar (100 for GraphQL)
+};
+
+export const initialState: StreamsState = {
+  streams: new Map(),
+  now: 0,
+  loadedGame: "",
+  refreshing: false,
+  found: 0,
+  phase: "idle",
+  error: "",
+  updatedAt: "",
+  source: "helix",
+  complete: true,
+  languageFacets: new Map(),
+  languages: [],
+  loadedLanguages: new Set(),
+  perLanguageLimit: 30,
+};
+
+type Action =
+  | { type: "load-start"; gameId: string; refreshing: boolean }
+  | { type: "page"; found: number; source: Source; complete: boolean; perLanguageLimit: number }
+  | { type: "rows"; streams: ReadonlyMap<string, Stream>; now: number }
+  | { type: "load-done"; streams: ReadonlyMap<string, Stream>; facets: ReadonlyMap<string, number> | null; now: number; updatedAt: string }
+  | { type: "load-error"; error: string }
+  | { type: "languages"; codes: readonly string[] }
+  | { type: "more-start" }
+  | { type: "more-done"; batch: readonly string[]; streams: Stream[]; source: Source; perLanguageLimit?: number; now: number; updatedAt: string }
+  | { type: "more-error"; error: string };
+
+export function reducer(state: StreamsState, action: Action): StreamsState {
+  switch (action.type) {
+    case "load-start":
+      return {
+        ...state,
+        // A refresh keeps the rows on screen until the new load is whole.
+        streams: action.refreshing ? state.streams : new Map(),
+        updatedAt: action.refreshing ? state.updatedAt : "",
+        languageFacets: state.loadedGame === action.gameId ? state.languageFacets : new Map(),
+        loadedLanguages: new Set(),
+        loadedGame: action.gameId,
+        refreshing: action.refreshing,
+        found: 0,
+        phase: "loading",
+        error: "",
+      };
+    case "page":
+      return { ...state, found: action.found, source: action.source, complete: action.complete, perLanguageLimit: action.perLanguageLimit };
+    case "rows":
+      return { ...state, streams: action.streams, now: action.now };
+    case "load-done":
+      return {
+        ...state,
+        streams: action.streams,
+        languageFacets: action.facets ?? state.languageFacets,
+        now: action.now,
+        updatedAt: action.updatedAt,
+        refreshing: false,
+        phase: "done",
+      };
+    case "load-error":
+      return { ...state, refreshing: false, phase: "error", error: action.error };
+    case "languages":
+      return { ...state, languages: action.codes };
+    case "more-start":
+      return { ...state, refreshing: true, found: state.streams.size, phase: "loading", error: "" };
+    case "more-done": {
+      const streams = new Map(state.streams);
+      addStreams(streams, action.streams);
+      const languageFacets = new Map(state.languageFacets);
+      for (const [code, count] of tally(action.streams)) languageFacets.set(code, Math.max(languageFacets.get(code) ?? 0, count));
+      return {
+        ...state,
+        streams,
+        languageFacets,
+        loadedLanguages: new Set([...state.loadedLanguages, ...action.batch]),
+        source: action.source,
+        perLanguageLimit: action.perLanguageLimit ?? state.perLanguageLimit,
+        complete: false,
+        now: action.now,
+        updatedAt: action.updatedAt,
+        refreshing: false,
+        found: streams.size,
+        phase: "done",
+      };
+    }
+    case "more-error":
+      return { ...state, refreshing: false, found: state.streams.size, phase: "error", error: action.error };
+  }
+}
+
+export function canLoadMore(state: StreamsState, game: Category | null, langs: ReadonlySet<string>): boolean {
+  return (
+    game !== null &&
+    serverFiltered(state.source) &&
+    langs.size === 0 &&
+    state.streams.size > 0 &&
+    state.phase !== "loading" &&
+    state.phase !== "error" &&
+    state.loadedLanguages.size < (state.languages.length || SIDECAR_LANGUAGES)
+  );
+}
+
+const MORE_LANGUAGES = 6;
+const clock = () => new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+
+type LoadTarget = { game: Category | null; langs: ReadonlySet<string> };
+
+// Owns the rows on screen. `load` and `loadMore` always read the latest props and state through
+// `live`, because they run from timers and observers that outlive the render that created them.
+export function useStreams(game: Category | null, langs: ReadonlySet<string>) {
+  const [state, dispatch] = useReducer(reducer, initialState);
+  const live = useRef({ game, langs, state });
+  useEffect(() => {
+    live.current = { game, langs, state };
+  });
+  // Starting any request aborts the one in flight, so a late answer can never overwrite newer rows.
+  const inflight = useRef<AbortController | null>(null);
+  useEffect(() => () => inflight.current?.abort(), []);
+
+  // The Selenium sidecar exposes every language its category checkbox can select.
+  // Helix mode has no such route, so fall back to languages seen in the data.
+  const loadLanguages = useCallback(async (): Promise<readonly string[]> => {
+    try {
+      const items = await api<{ code?: string }[]>("/api/languages");
+      if (!Array.isArray(items) || !items.length) return [];
+      const codes = items.flatMap((item) => (item.code ? [item.code] : []));
+      dispatch({ type: "languages", codes });
+      return codes;
+    } catch {
+      // Dynamic chips from loaded streams are enough in Helix mode.
+      return [];
+    }
+  }, []);
+
+  // Walks every page of the category. Twitch can return a short page while more remain,
+  // so only a missing cursor ends the walk.
+  const load = useCallback(
+    async (target: LoadTarget = live.current) => {
+      const { game, langs } = target;
+      if (!game) return;
+      const { state } = live.current;
+      const refreshing = state.loadedGame === game.id && state.streams.size > 0;
+      inflight.current?.abort();
+      const { signal } = (inflight.current = new AbortController());
+      dispatch({ type: "load-start", gameId: game.id, refreshing });
+
+      const next = new Map<string, Stream>();
+      const lang = langs.size ? `&lang=${encodeURIComponent([...langs].join(","))}` : "";
+      let source: Source = "helix";
+      let after = "";
+      let drawn = false;
+      // Rebuilding thousands of rows after every page would stall the tab, so loading redraws twice a second at most.
+      let timer: number | undefined;
+      const publish = () => {
+        timer = undefined;
+        if (!signal.aborted) dispatch({ type: "rows", streams: new Map(next), now: Date.now() });
+      };
+
+      try {
+        do {
+          const page = await api<StreamsPage>(`/api/streams?game_id=${game.id}${lang}${after ? `&after=${encodeURIComponent(after)}` : ""}`, signal);
+          if (signal.aborted) return;
+          source = page.source ?? "helix";
+          addStreams(next, page.streams);
+          after = page.cursor ?? "";
+          dispatch({ type: "page", found: next.size, source, complete: page.complete ?? true, perLanguageLimit: page.perLanguageLimit ?? 30 });
+          if (!refreshing) {
+            if (!drawn) {
+              drawn = true;
+              publish();
+            } else if (after && timer === undefined) {
+              timer = window.setTimeout(publish, 500);
+            }
+          }
+        } while (after);
+        // The last page is about to replace the rows, so a pending redraw is moot.
+        window.clearTimeout(timer);
+        dispatch({
+          type: "load-done",
+          streams: next,
+          facets: langs.size ? null : tally(next.values()),
+          now: Date.now(),
+          updatedAt: clock(),
+        });
+        if (serverFiltered(source) && !state.languages.length) void loadLanguages();
+      } catch (error) {
+        if (!signal.aborted) dispatch({ type: "load-error", error: errorMessage(error) });
+      } finally {
+        window.clearTimeout(timer);
+      }
+    },
+    [loadLanguages],
+  );
+
+  // Selenium sees at most 30 streams per language page. Load the next untouched
+  // language pages and merge them, so "Load more" widens the list without
+  // restarting the category load.
+  const loadMore = useCallback(async () => {
+    const ready = () => canLoadMore(live.current.state, live.current.game, live.current.langs);
+    if (!ready()) return;
+    const codes = live.current.state.languages.length ? live.current.state.languages : await loadLanguages();
+    // The category or filters may have changed while the language list loaded.
+    if (!ready() || !live.current.game) return;
+    const { game } = live.current;
+    const batch = codes.filter((code) => !live.current.state.loadedLanguages.has(code)).slice(0, MORE_LANGUAGES);
+    if (!batch.length) return;
+
+    inflight.current?.abort();
+    const { signal } = (inflight.current = new AbortController());
+    dispatch({ type: "more-start" });
+    try {
+      const page = await api<StreamsPage>(`/api/streams?game_id=${game.id}&lang=${encodeURIComponent(batch.join(","))}`, signal);
+      if (signal.aborted) return;
+      dispatch({
+        type: "more-done",
+        batch,
+        streams: page.streams,
+        source: page.source ?? "selenium",
+        perLanguageLimit: page.perLanguageLimit,
+        now: Date.now(),
+        updatedAt: clock(),
+      });
+    } catch (error) {
+      if (!signal.aborted) dispatch({ type: "more-error", error: errorMessage(error) });
+    }
+  }, [loadLanguages]);
+
+  // Typing language chips changes the server query only for sources that filter there.
+  const reloadFiltered = useCallback(() => {
+    if (serverFiltered(live.current.state.source)) void load();
+  }, [load]);
+
+  return { state, load, loadMore, reloadFiltered };
+}

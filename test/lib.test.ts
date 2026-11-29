@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { addStreams, applyFilters, formatDuration, languageName, sortStreams } from "../public/lib.js";
+import { addStreams, applyFilters, formatDuration, languageName, sortStreams } from "../lib/dashboard";
 
 const stream = (id: string, viewers: number, language = "en", startedAt = "2026-01-01T10:00:00Z") => ({
   id,

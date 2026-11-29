@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { telegramFromDescription } from "../telegram";
+import { telegramFromDescription } from "../lib/telegram";
 
 test("extracts and normalizes Telegram links", () => {
   expect(telegramFromDescription("Contact: https://t.me/durov for business")).toBe("https://t.me/durov");
