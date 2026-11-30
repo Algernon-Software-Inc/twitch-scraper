@@ -30,3 +30,9 @@ test("tags case and casino brands with every category they belong to", () => {
 test("does not match unrelated words", () => {
   expect(matchSponsors(["winner line", "betboomer", "notwinline"])).toEqual([]);
 });
+
+test("matches buster's panel sponsors, not the shortener", () => {
+  expect(matchSponsors(["https://lis-skins.short.gy/TW-BUSTER"]).map((s) => s.id)).toEqual(["lisskins"]);
+  expect(matchSponsors(["https://www.playdeltaforce.com/en/"]).map((s) => s.id)).toEqual(["playdeltaforce"]);
+  expect(matchSponsors(["http://majestic-rp.ru/buster?utm_erid="]).map((s) => s.id)).toEqual(["majestic"]);
+});

@@ -109,9 +109,9 @@ const compare: Record<SortKey, (a: Stream, b: Stream) => number> = {
   },
   // Live channels first when descending, offline first when ascending; later sorts order within each group.
   status: (a, b) => Number(a.live !== false) - Number(b.live !== false),
-  contacts: (a, b) => a.contacts.length - b.contacts.length,
+  contacts: (a, b) => (a.contacts?.length ?? 0) - (b.contacts?.length ?? 0),
   // Descending puts streamers with a sponsor first, ascending those with none.
-  sponsors: (a, b) => Number(a.sponsors.length > 0) - Number(b.sponsors.length > 0),
+  sponsors: (a, b) => Number((a.sponsors?.length ?? 0) > 0) - Number((b.sponsors?.length ?? 0) > 0),
   title: (a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: "base" }),
 };
 
@@ -157,7 +157,7 @@ export function parseFilters(search: string): Filters {
   const sponsor =
     sponsorParam === "any" ||
     (sponsorParam.startsWith("category:") && SPONSOR_CATEGORIES.includes(sponsorCategory)) ||
-    /^brand:[a-z0-9-]{1,40}$/.test(sponsorParam)
+    /^brand:[a-z0-9.-]{1,60}$/.test(sponsorParam)
       ? sponsorParam
       : null;
   return {

@@ -1,6 +1,6 @@
 import type { Sponsor, SponsorCategory } from "./types";
 
-export const SPONSOR_CATEGORIES: readonly SponsorCategory[] = ["casino", "roulette", "upgrader", "cases", "betting", "skins"];
+export const SPONSOR_CATEGORIES: readonly SponsorCategory[] = ["casino", "roulette", "upgrader", "cases", "betting", "skins", "crowdfunding", "other"];
 
 export const SPONSOR_CATEGORY_LABELS: Record<SponsorCategory, string> = {
   casino: "Casino",
@@ -9,6 +9,8 @@ export const SPONSOR_CATEGORY_LABELS: Record<SponsorCategory, string> = {
   cases: "Cases",
   betting: "Betting",
   skins: "Skins",
+  crowdfunding: "Crowdfunding",
+  other: "Other",
 };
 
 type Brand = Sponsor & { pattern: RegExp };
@@ -94,8 +96,9 @@ export const SPONSOR_BRANDS: readonly Brand[] = [
   brand("betboom", "BetBoom", word("bet[\\s_-]?boom"), ["betting"]),
   brand("1win", "1win", word("1win"), ["betting", "casino"]),
   brand("1xbet", "1xBet", word("1x[\\s_-]?bet"), ["betting"]),
+  brand("pari", "Pari", word("pari\\.(?:ru|com)"), ["betting"]),
   brand("parimatch", "Parimatch", word("pari[\\s_-]?match"), ["betting"]),
-  brand("fonbet", "Fonbet", word("fon[\\s_-]?bet"), ["betting"]),
+  brand("fonbet", "Fonbet", word("(?:fon[\\s_-]?bet|fnbt\\.link)"), ["betting"]),
   brand("ligastavok", "Ligastavok", word("liga[\\s_-]?stavok"), ["betting"]),
   brand("betcity", "Betcity", word("bet[\\s_-]?city"), ["betting"]),
   brand("melbet", "Melbet", word("mel[\\s_-]?bet"), ["betting", "casino"]),
@@ -105,6 +108,7 @@ export const SPONSOR_BRANDS: readonly Brand[] = [
   brand("baltbet", "Baltbet", word("balt[\\s_-]?bet"), ["betting"]),
   brand("olimpbet", "Olimpbet", word("olimp[\\s_-]?bet"), ["betting"]),
   brand("ggbet", "GG.Bet", word("gg[\\s._-]?bet"), ["betting"]),
+  brand("ggkod", "GGKod", word("gg[\\s._-]?kod"), ["betting"]),
   brand("leon", "Leon", word("(?:leon(?:bet|bets)?\\.(?:ru|com)|leonbets?)"), ["betting"]),
   brand("betway", "Betway", word("bet[\\s_-]?way"), ["betting"]),
   brand("vulkanbet", "Vulkanbet", word("vulkan[\\s._-]?bet"), ["betting", "casino"]),
@@ -147,6 +151,14 @@ export const SPONSOR_BRANDS: readonly Brand[] = [
   brand("bitskins", "BitSkins", word("bitskins"), ["skins"]),
   brand("skinbaron", "SkinBaron", word("skinbaron"), ["skins"]),
   brand("tradeit", "Tradeit.gg", word("tradeit\\.gg"), ["skins"]),
+  brand("lisskins", "Lis-Skins", word("lis[\\s_.-]?skins"), ["skins"]),
+
+  // Game / server advertising
+  brand("playdeltaforce", "Delta Force", word("(?:play)?delta[\\s_.-]?force"), ["other"]),
+  brand("majestic", "Majestic RP", word("majestic[\\s_.-]?(?:rp|games)"), ["other"]),
+
+  // Crowdfunding / subscriptions
+  brand("boosty", "Boosty", word("boosty(?:\\.to)?"), ["crowdfunding"]),
 ];
 
 function decode(text: string): string {
@@ -170,6 +182,22 @@ export function matchSponsors(texts: readonly (string | null | undefined)[]): Sp
     name,
     categories: [...categories],
   }));
+}
+
+// Merges known brands with auto-discovered domains, keeping the first (curated) entry
+// when two ids or names normalize to the same brand.
+export function mergeSponsors(...groups: readonly (readonly Sponsor[])[]): Sponsor[] {
+  const merged = new Map<string, Sponsor>();
+  const labels = new Set<string>();
+  for (const group of groups) {
+    for (const sponsor of group) {
+      const label = sponsor.name.toLowerCase().replace(/[^a-z0-9]/g, "");
+      if (merged.has(sponsor.id) || (label && labels.has(label))) continue;
+      merged.set(sponsor.id, sponsor);
+      if (label) labels.add(label);
+    }
+  }
+  return [...merged.values()];
 }
 
 // `any`, `category:casino`, `brand:winline` — the values the dashboard filter and URL use.

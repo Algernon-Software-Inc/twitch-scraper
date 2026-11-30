@@ -215,17 +215,21 @@ main { display: grid; gap: var(--space-md); padding-block: var(--space-sm) var(-
 .contacts-pop__kind { color: var(--color-muted); }
 .contacts-pop a { overflow-wrap: anywhere; color: var(--color-accent); text-decoration: none; }
 @media (hover: hover) { .contacts-pop a:hover { text-decoration: underline; } }
+.contacts-pop--sponsors li { grid-template-columns: minmax(0, 1fr) auto; }
+.ledger td.sponsors-cell .more { flex-shrink: 0; padding: 0; border: 0; background: none; font: inherit; font-size: var(--text-sm); color: var(--color-muted); cursor: pointer; }
+.ledger td.sponsors-cell .more:hover, .ledger td.sponsors-cell .more[aria-expanded="true"] { color: var(--color-ink); text-decoration: underline; }
+.ledger td.sponsors-cell .more:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
 .contacts, .sponsors { display: flex; align-items: center; gap: var(--space-xs); overflow: hidden; }
 .contacts a, .contacts .more { flex-shrink: 0; font-size: var(--text-sm); white-space: nowrap; }
 .sponsors { gap: var(--space-2xs); }
 .sponsor { flex-shrink: 0; padding: 0 var(--space-2xs); border: var(--rule-hair) solid var(--color-rule-2); border-radius: var(--radius-chip); color: var(--color-ink-2); font-size: var(--text-sm); white-space: nowrap; }
 .sponsor[data-brand="winline"], .sponsor[data-brand="betboom"] { border-color: var(--color-accent); }
+.sponsor[data-discovered] { border-style: dashed; }
 @media (hover: hover) { .ledger td.person a:hover, .ledger td.contacts-cell a:hover { text-decoration: underline; } }
 .ledger tr[data-opened] td { color: var(--color-muted); }
 .ledger tr[data-opened] td.viewers, .ledger tr[data-opened] td.person a, .ledger tr[data-opened] td.contacts-cell a { color: var(--color-muted); }
 .status-badge { margin-left: var(--space-xs); padding: 0 var(--space-xs); border-radius: var(--radius-chip); background: var(--color-paper-3); font-size: var(--text-sm); color: var(--color-muted); }
 .status-badge--live { background: var(--color-cool-soft); color: var(--color-cool); }
-.ledger tr[data-offline] td.person a { color: var(--color-muted); }
 .opened-badge { margin-left: var(--space-xs); padding: 0 var(--space-xs); border: var(--rule-hair) solid var(--color-rule-2); border-radius: var(--radius-chip); background: none; font: inherit; font-size: var(--text-sm); color: var(--color-muted); cursor: pointer; }
 .opened-badge:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
 @media (hover: hover) { .opened-badge:hover { border-color: var(--color-error); color: var(--color-error); } }

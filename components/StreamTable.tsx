@@ -1,5 +1,6 @@
 import { memo, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { formatDuration, formatNumber, type SortKey, type SortSpec } from "@/lib/dashboard";
+import { SPONSOR_CATEGORY_LABELS } from "@/lib/sponsors";
 import type { Contact, ContactKind, Stream } from "@/lib/types";
 
 const telegramLabel = (url: string) => {
@@ -47,7 +48,8 @@ function ContactLink({ stream, contact, onOpen, children }: { stream: Stream; co
 
 type PopPosition = { left: number; top?: number; bottom?: number };
 
-function ContactsCell({ stream, onOpen }: { stream: Stream; onOpen: OpenHandler }) {
+// A hover/focus popover fixed to the viewport, so a table cell's overflow cannot clip it.
+function usePopover() {
   const [pop, setPop] = useState<PopPosition | null>(null);
   const timer = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(timer.current), []);
@@ -62,6 +64,22 @@ function ContactsCell({ stream, onOpen }: { stream: Stream; onOpen: OpenHandler 
       window.removeEventListener("keydown", onKey);
     };
   }, [pop]);
+  const cancel = () => window.clearTimeout(timer.current);
+  const hide = () => {
+    cancel();
+    timer.current = window.setTimeout(() => setPop(null), 150);
+  };
+  const show = (trigger: HTMLElement) => {
+    cancel();
+    const rect = trigger.getBoundingClientRect();
+    const left = Math.max(8, Math.min(rect.left, window.innerWidth - 328));
+    setPop(rect.bottom + 280 > window.innerHeight ? { left, bottom: window.innerHeight - rect.top + 4 } : { left, top: rect.bottom + 4 });
+  };
+  return { pop, setPop, cancel, hide, show };
+}
+
+function ContactsCell({ stream, onOpen }: { stream: Stream; onOpen: OpenHandler }) {
+  const { pop, setPop, cancel, hide, show } = usePopover();
 
   const contacts: Contact[] =
     stream.contacts?.length
@@ -75,18 +93,6 @@ function ContactsCell({ stream, onOpen }: { stream: Stream; onOpen: OpenHandler 
   const shown = display.slice(0, 3);
   const more = display.length - shown.length;
 
-  const cancel = () => window.clearTimeout(timer.current);
-  const hide = () => {
-    cancel();
-    timer.current = window.setTimeout(() => setPop(null), 150);
-  };
-  // The popover is fixed to the viewport, so the table cell's overflow cannot clip it.
-  const show = (trigger: HTMLElement) => {
-    cancel();
-    const rect = trigger.getBoundingClientRect();
-    const left = Math.max(8, Math.min(rect.left, window.innerWidth - 328));
-    setPop(rect.bottom + 280 > window.innerHeight ? { left, bottom: window.innerHeight - rect.top + 4 } : { left, top: rect.bottom + 4 });
-  };
 
   return (
     <td className="contacts-cell">
@@ -132,16 +138,51 @@ function ContactsCell({ stream, onOpen }: { stream: Stream; onOpen: OpenHandler 
 }
 
 function SponsorCell({ stream }: { stream: Stream }) {
-  if (!stream.sponsors?.length) return <td className="sponsors-cell muted">—</td>;
+  const { pop, setPop, cancel, hide, show } = usePopover();
+  const sponsors = stream.sponsors ?? [];
+  if (!sponsors.length) return <td className="sponsors-cell muted">—</td>;
+  const shown = sponsors.slice(0, 2);
+  const more = sponsors.length - shown.length;
+  const label = (sponsor: (typeof sponsors)[number]) => (sponsor.discovered ? `${sponsor.name} (auto-discovered)` : sponsor.name);
   return (
-    <td className="sponsors-cell" title={stream.sponsors.map((sponsor) => sponsor.name).join(", ")}>
+    <td className="sponsors-cell">
       <div className="sponsors">
-        {stream.sponsors.map((sponsor) => (
-          <span className="sponsor" data-brand={sponsor.id} key={sponsor.id}>
+        {shown.map((sponsor) => (
+          <span className="sponsor" data-brand={sponsor.id} data-discovered={sponsor.discovered ? "" : undefined} title={label(sponsor)} key={sponsor.id}>
             {sponsor.name}
           </span>
         ))}
+        {more > 0 && (
+          <button
+            type="button"
+            className="more"
+            aria-haspopup="dialog"
+            aria-expanded={pop !== null}
+            onMouseEnter={(event) => show(event.currentTarget)}
+            onMouseLeave={hide}
+            onFocus={(event) => show(event.currentTarget)}
+            onBlur={hide}
+            onClick={(event) => (pop ? setPop(null) : show(event.currentTarget))}
+          >
+            +{more}
+          </button>
+        )}
       </div>
+      {pop && (
+        <div className="contacts-pop contacts-pop--sponsors" role="dialog" aria-label={`All sponsors for ${stream.name}`} style={pop} onMouseEnter={cancel} onMouseLeave={hide}>
+          <p className="contacts-pop__title">{stream.name}</p>
+          <ul>
+            {sponsors.map((sponsor) => (
+              <li key={sponsor.id}>
+                <span className="sponsor" data-brand={sponsor.id} data-discovered={sponsor.discovered ? "" : undefined} title={label(sponsor)}>
+                  {sponsor.name}
+                </span>
+                <span className="contacts-pop__kind">{sponsor.categories.map((category) => SPONSOR_CATEGORY_LABELS[category]).join(", ")}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
     </td>
   );
 }

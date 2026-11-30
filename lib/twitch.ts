@@ -1,8 +1,10 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { request as httpsRequest } from "node:https";
+import { resolveRedirects } from "./redirects";
 import { HttpError } from "./route";
 import { extractContacts, type ContactSource } from "./contacts";
-import { matchSponsors } from "./sponsors";
+import { matchSponsors, mergeSponsors } from "./sponsors";
+import { discoverSponsors } from "./sponsor-discovery";
 import { telegramFromDescription } from "./telegram";
 import type { Category, Contact, Sponsor, Stream } from "./types";
 
@@ -225,6 +227,7 @@ async function channelExtras(logins: string[]): Promise<Map<string, Enrichment>>
   const batches: string[][] = [];
   for (let i = 0; i < missing.length; i += BATCH_SIZE) batches.push(missing.slice(i, i + BATCH_SIZE));
   const results = await Promise.allSettled(batches.map((batch) => fetchChannelBatchResilient(batch)));
+  const pending: { login: string; followers: number | null; description: string | null; socials: Social[]; panels: Panel[]; sources: ContactSource[]; links: string[] }[] = [];
   for (const result of results) {
     if (result.status === "rejected") {
       console.error("Could not enrich a channel batch:", result.reason);
@@ -234,10 +237,17 @@ async function channelExtras(logins: string[]): Promise<Map<string, Enrichment>>
       const user = entry.data?.user;
       if (!user?.login) continue;
       const sources: ContactSource[] = [];
-      if (user.description) sources.push({ text: user.description, website: true });
+      const links: string[] = [];
+      if (user.description) {
+        sources.push({ text: user.description, website: true });
+        links.push(...(user.description.match(/https?:\/\/[^\s<>"')\]]+/gi) ?? []));
+      }
       const socials = user.channel?.socialMedias ?? [];
       for (const social of socials) {
-        if (social.url) sources.push({ text: social.url, label: social.title ?? social.name ?? null });
+        if (social.url) {
+          sources.push({ text: social.url, label: social.title ?? social.name ?? null });
+          links.push(social.url);
+        }
       }
       const panels = user.panels ?? [];
       for (const panel of panels) {
@@ -245,19 +255,26 @@ async function channelExtras(logins: string[]): Promise<Map<string, Enrichment>>
           .filter((part): part is string => Boolean(part))
           .join("\n");
         if (text) sources.push({ text });
+        if (panel.linkURL) links.push(panel.linkURL);
       }
-      const contacts = extractContacts(sources);
-      const enrichment: Enrichment = {
-        telegram: telegramFromContacts(contacts),
-        followers: user.followers?.totalCount ?? null,
-        description: user.description ?? null,
-        socials,
-        panels,
-        sources,
-      };
-      found.set(user.login.toLowerCase(), enrichment);
-      rememberEnrichment(user.login.toLowerCase(), enrichment);
+      pending.push({ login: user.login.toLowerCase(), followers: user.followers?.totalCount ?? null, description: user.description ?? null, socials, panels, sources, links });
     }
+  }
+
+  // Panel links are often short or affiliate URLs; where they lead is what names the sponsor.
+  const redirects = await resolveRedirects(pending.flatMap((p) => p.links)).catch((error) => {
+    console.error("Could not follow channel links:", error);
+    return new Map<string, string[]>();
+  });
+  for (const { login, followers, description, socials, panels, sources, links } of pending) {
+    for (const link of links) {
+      const hops = redirects.get(link);
+      if (hops) sources.push({ text: hops.join("\n") });
+    }
+    const contacts = extractContacts(sources);
+    const enrichment: Enrichment = { telegram: telegramFromContacts(contacts), followers, description, socials, panels, sources };
+    found.set(login, enrichment);
+    rememberEnrichment(login, enrichment);
   }
   return found;
 }
@@ -326,7 +343,10 @@ async function enrich(items: Listed[]): Promise<Stream[]> {
     if (!extra?.description && description) sources.push({ text: description, website: true });
     if (s.title) sources.push({ text: s.title });
     const contacts = extractContacts(sources);
-    const sponsors = matchSponsors([...sources.map((source) => source.text ?? ""), ...(s.tags ?? [])]);
+    const sponsors = mergeSponsors(
+      matchSponsors([...sources.map((source) => source.text ?? ""), ...(s.tags ?? [])]),
+      discoverSponsors(sources, { login: s.login, name: s.name }),
+    );
     return {
       id: s.id,
       login: s.login,
@@ -508,7 +528,10 @@ export async function channelProfile(login: string): Promise<ChannelProfile> {
   const sources = [...(extra?.sources ?? [])];
   if (live?.title) sources.push({ text: live.title });
   const contacts = extractContacts(sources);
-  const sponsors = matchSponsors([...sources.map((source) => source.text ?? ""), ...(live?.tags ?? [])]);
+  const sponsors = mergeSponsors(
+    matchSponsors([...sources.map((source) => source.text ?? ""), ...(live?.tags ?? [])]),
+    discoverSponsors(sources, { login: user.login, name: user.display_name }),
+  );
   return {
     login: user.login,
     id: user.id,
