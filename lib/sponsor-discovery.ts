@@ -34,6 +34,10 @@ const EXCLUDED_HOSTS = [
   "amazon.com",
   "ebay.com",
   "adjust.com",
+  "adj.st",
+  "appmetrica.yandex.com",
+  "appmetrica.yandex.ru",
+  "sba.yandex.ru",
   "betterplace.org",
   "trade.re",
   "traderepublic.com",
@@ -63,6 +67,7 @@ const EXCLUDED_HOSTS = [
   "qiwi.com",
   "tinkoff.ru",
   "sberbank.ru",
+  "sberbank.com",
   "sber.ru",
   "cloudtips.ru",
   "donatello.ru",
@@ -207,15 +212,23 @@ export function discoverSponsors(sources: readonly Source[], identity?: Identity
     const hint = /(спонсор|промокод|promo|партнер|partner|реклама|advertis|bonus)/i.test(source.text);
 
     for (const raw of urls) {
-      const url = toUrl(raw);
+      let url = toUrl(raw);
       if (!url) continue;
+      // Adjust can advertise an explicit destination even when its landing page doesn't redirect.
+      const wrapper = url;
+      if (/(?:^|\.)adj\.st$/.test(wrapper.hostname)) {
+        const target = wrapper.searchParams.get("adj_redirect");
+        if (!target || !/^https?:\/\//i.test(target)) continue;
+        url = toUrl(target);
+        if (!url) continue;
+      }
       const host = url.hostname.replace(/^www\./i, "").toLowerCase();
       if (!host || isExcluded(host) || isPersonal(host, identity)) continue;
       // Curated brands already handle their own domains and names.
       if (matchSponsors([url.href]).length) continue;
 
-      const params = url.searchParams;
-      const strong = params.has("erid");
+      const params = new Set([...url.searchParams.keys()].map((key) => key.toLowerCase()));
+      const strong = /[?&]erid=[^&#\s]+/i.test(url.search) || /[?&]erid=[^&#\s]+/i.test(wrapper.search);
       const weak =
         AFFILIATE_PARAMS.some((param) => params.has(param)) ||
         url.pathname

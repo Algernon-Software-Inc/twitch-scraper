@@ -193,8 +193,9 @@ main { display: grid; gap: var(--space-md); padding-block: var(--space-sm) var(-
 .more-sentinel p { margin: 0; }
 .ledger { width: 100%; margin-top: var(--space-md); table-layout: fixed; border-collapse: separate; border-spacing: 0; }
 .ledger .c-name { width: var(--name-w, 16rem); }
-/* Streamer (its widest name) and Title (the right-hand edge) are fixed; the columns between them share what is left equally. */
+/* Streamer (its widest name), Contacts and Title (the right-hand edge) are fixed; the columns between them share what is left equally. */
 .ledger .c-time { white-space: nowrap; }
+.ledger .c-contacts { width: 12rem; }
 .ledger .c-title { width: 14rem; }
 .ledger th, .ledger td { padding: var(--space-xs) var(--space-md); border-bottom: var(--rule-hair) solid var(--color-rule); overflow: hidden; text-align: left; text-overflow: ellipsis; white-space: nowrap; }
 .ledger th:first-child, .ledger td:first-child { padding-left: 0; }

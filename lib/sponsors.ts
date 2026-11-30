@@ -18,6 +18,8 @@ type Brand = Sponsor & { pattern: RegExp };
 // Brand tokens are matched on the lowercased, URL-decoded haystack. Boundaries
 // keep `betboom` out of ordinary words; generic names require a domain.
 const word = (token: string) => new RegExp(`(?:^|[^a-z0-9])${token}(?:[^a-z0-9]|$)`);
+// Require a whole host for names that overlap ordinary language or other brands.
+const domain = (host: string) => new RegExp(`(?:^|[^a-z0-9.@-])(?:[a-z0-9-]+\\.)*(?:${host})(?![a-z0-9.@-])`);
 const brand = (id: string, name: string, pattern: RegExp, categories: SponsorCategory[]): Brand => ({
   id,
   name,
@@ -90,9 +92,20 @@ export const SPONSOR_BRANDS: readonly Brand[] = [
   brand("rustroulette", "RustRoulette", word("rust[\\s_.-]?roulette"), ["roulette"]),
   brand("dropslive", "Drops.live", word("drops\\.live"), ["cases"]),
   brand("bloodycase", "BloodyCase", word("bloody[\\s_.-]?case"), ["cases"]),
+  brand("topskin", "TopSkin", word("topskins?"), ["cases"]),
+  brand("jabka", "Jabka", domain("(?:jabka\\.to|playjabka\\.com)"), ["cases"]),
+  brand("skinbox", "Skinbox", word("skinbox"), ["cases"]),
+  brand("forcedrop", "ForceDrop", word("forcedrop"), ["cases"]),
+  brand("csgonet", "CSGO.NET", domain("csgo\\.net"), ["cases", "upgrader"]),
+  brand("csgofast", "CSGOFAST", word("csgofast"), ["cases"]),
+  brand("casehug", "CaseHug", word("casehug"), ["cases"]),
+  brand("datdrop", "DatDrop", word("datdrop"), ["cases", "upgrader"]),
+  brand("farmskins", "Farmskins", word("farmskins"), ["cases", "upgrader"]),
+  brand("cscase", "CS Case", domain("cscase\\.com"), ["cases"]),
+  brand("ninjacase", "NinjaCase", domain("ninjacase\\.org"), ["cases", "upgrader"]),
 
   // Bookmakers / betting
-  brand("winline", "Winline", word("win[\\s_-]?line(?:bet)?"), ["betting"]),
+  brand("winline", "Winline", /(?:^|[^a-z0-9])win[\s_-]?line(?:bet)?(?:[^a-z0-9]|$)|(?:^|[^a-z0-9.-])10k\.win\/b\//, ["betting"]),
   brand("betboom", "BetBoom", word("bet[\\s_-]?boom"), ["betting"]),
   brand("1win", "1win", word("1win"), ["betting", "casino"]),
   brand("1xbet", "1xBet", word("1x[\\s_-]?bet"), ["betting"]),
@@ -136,15 +149,18 @@ export const SPONSOR_BRANDS: readonly Brand[] = [
   brand("betmgm", "BetMGM", word("betmgm"), ["betting", "casino"]),
   brand("caesars", "Caesars", word("caesars\\.(?:com|sportsbook|casino)"), ["casino"]),
   brand("pinup", "Pin-Up", word("pin[\\s_.-]?up"), ["betting", "casino"]),
+  brand("thunderpick", "Thunderpick", word("thunderpick"), ["betting", "casino"]),
+  brand("sportsbetio", "Sportsbet.io", domain("sportsbet\\.io"), ["betting", "casino"]),
 
   // Skin marketplaces
   brand("csmoney", "CS.MONEY", word("cs\\.money"), ["skins"]),
+  brand("aimmarket", "Aim Market", word("aim[\\s.-]+market"), ["skins"]),
   brand("skinport", "Skinport", word("skinport"), ["skins"]),
   brand("dmarket", "DMarket", word("dmarket"), ["skins"]),
   brand("csfloat", "CSFloat", word("csfloat"), ["skins"]),
   brand("skinsmonkey", "SkinsMonkey", word("skinsmonkey"), ["skins"]),
   brand("waxpeer", "Waxpeer", word("waxpeer"), ["skins"]),
-  brand("buff163", "Buff163", word("buff163"), ["skins"]),
+  brand("buff163", "Buff163", /(?:^|[^a-z0-9])buff163(?:[^a-z0-9]|$)|(?:^|[^a-z0-9.-])buff\.163\.com(?![a-z0-9.-])/, ["skins"]),
   brand("mannco", "Mannco.store", word("mannco\\.store"), ["skins"]),
   brand("scraptf", "Scrap.tf", word("scrap\\.tf"), ["skins"]),
   brand("swapgg", "Swap.gg", word("swap\\.gg"), ["skins"]),
@@ -152,17 +168,45 @@ export const SPONSOR_BRANDS: readonly Brand[] = [
   brand("skinbaron", "SkinBaron", word("skinbaron"), ["skins"]),
   brand("tradeit", "Tradeit.gg", word("tradeit\\.gg"), ["skins"]),
   brand("lisskins", "Lis-Skins", word("lis[\\s_.-]?skins"), ["skins"]),
+  brand("avanmarket", "Avan.Market", domain("avan\\.market"), ["skins"]),
+  brand("buffmarket", "Buff.Market", domain("buff\\.market"), ["skins"]),
+  brand("c5game", "C5Game", word("c5game"), ["skins"]),
+  brand("csdeals", "CS.Deals", domain("cs\\.deals"), ["skins"]),
+  brand("cstrade", "CS.Trade", domain("cs\\.trade"), ["skins"]),
+  brand("ecosteam", "EcoSteam", domain("ecosteam\\.cn"), ["skins"]),
+  brand("haloskins", "HaloSkins", word("haloskins"), ["skins"]),
+  brand("itrade", "iTrade.gg", domain("itrade\\.gg"), ["skins"]),
+  brand("marketcsgo", "Market.CSGO", domain("market\\.csgo\\.com"), ["skins"]),
+  brand("pirateswap", "PirateSwap", word("pirateswap"), ["skins"]),
+  brand("rapidskins", "RapidSkins", word("rapidskins"), ["skins"]),
+  brand("shadowpay", "ShadowPay", word("shadowpay"), ["skins"]),
+  brand("sih", "SIH", domain("sih\\.app"), ["skins"]),
+  brand("skinland", "Skin.Land", domain("skin\\.land"), ["skins"]),
+  brand("skinplace", "Skin.Place", domain("skin\\.place"), ["skins"]),
+  brand("skinflow", "Skinflow", domain("skinflow\\.gg"), ["skins"]),
+  brand("skinscom", "Skins.com", domain("skins\\.com"), ["skins"]),
+  brand("skinswap", "SkinSwap", domain("skinswap\\.com"), ["skins"]),
+  brand("skinvault", "Skinvault", domain("skinvault\\.gg"), ["skins"]),
+  brand("whitemarket", "White.Market", domain("white\\.market"), ["skins"]),
+  brand("youpin898", "YouPin898", word("youpin898"), ["skins"]),
 
   // Game key / account marketplaces
   brand("ggsel", "GGSel", word("ggsel"), ["other"]),
+  brand("eneba", "Eneba", domain("eneba\\.com"), ["other"]),
+  brand("g2a", "G2A", domain("g2a\\.com"), ["other"]),
+  brand("kinguin", "Kinguin", domain("kinguin\\.net"), ["other"]),
 
   // Game / server advertising
   brand("playdeltaforce", "Delta Force", word("(?:play)?delta[\\s_.-]?force"), ["other"]),
   brand("majestic", "Majestic RP", word("majestic[\\s_.-]?(?:rp|games)"), ["other"]),
+  brand("gta5rp", "GTA5RP", domain("gta5rp\\.com"), ["other"]),
   brand("russiaonline", "Россия Онлайн", word("(?:russia\\.online|россия[\\s_-]?онлайн)"), ["other"]),
-  // Yandex advertises through agency links; only the real service hosts count. `sba.yandex.ru` is the mandatory
-  // ad-registry redirector every erid link passes through, so it is not a sponsor.
-  brand("yandex", "Yandex", /(?:^|[^a-z0-9])(?<!sba\.)(?!sba\.yandex\.)(?:[a-z0-9-]+\.)?yandex\.(?:ru|com)(?:[^a-z0-9]|$)/, ["other"]),
+  // Tracking and ad-registry hosts are intermediaries, not the advertiser.
+  brand("yandex", "Yandex", /(?:^|[^a-z0-9.@-])(?!(?:[a-z0-9-]+\.)*(?:sba|appmetrica)\.yandex\.)(?:[a-z0-9-]+\.)*yandex\.(?:ru|com)(?![a-z0-9.@-])/, ["other"]),
+  // Match campaign links, not ordinary streaming recommendations or bank transfer details.
+  brand("okko", "Okko", /https?:\/\/(?:www\.)?okko\.tv\/(?:s\/[a-z0-9]+(?=[/?#\s]|$)|[^\s]*[?&]erid=[a-z0-9])/, ["other"]),
+  brand("sber", "Sber", /https?:\/\/(?:www\.)?(?:sberbank\.(?:com|ru)|sber\.ru)\/sms\/paysmile(?=[/?#\s]|$)/, ["other"]),
+  brand("gamersupps", "GamerSupps", word("gamer[\\s_-]?supps"), ["other"]),
 
   // Crowdfunding / subscriptions
   brand("boosty", "Boosty", word("boosty(?:\\.to)?"), ["crowdfunding"]),

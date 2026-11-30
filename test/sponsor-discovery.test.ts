@@ -62,3 +62,14 @@ test("still finds a bare domain followed by punctuation", () => {
     { id: "ruletka.gg", name: "Ruletka", categories: ["roulette"], discovered: true },
   ]);
 });
+
+test("finds tagged ads regardless of ERID casing and attributes Adjust links to the destination", () => {
+  const target = encodeURIComponent("https://grocery.example/offer");
+  expect(discoverSponsors([
+    { text: "https://store.example/special?Erid=code" },
+    { text: `https://campaign.adj.st/external?adj_redirect=${target}&adj_deeplink_js=1?Erid=code` },
+    { text: "https://campaign.adj.st/external?ERID=code" },
+    { text: "https://ordinary.example/special?ERID=" },
+    { text: "https://redirect.appmetrica.yandex.com/serve/campaign?erid=code" },
+  ]).map(({ id }) => id)).toEqual(["store.example", "grocery.example"]);
+});
