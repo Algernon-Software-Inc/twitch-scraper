@@ -50,6 +50,14 @@ test("missing language and start time render explicitly instead of NaN or null",
   expect(formatDuration(Number.NaN)).toBe("—");
 });
 
+test("durations switch from hours to days after 24 hours", () => {
+  const min = 60_000;
+  expect(formatDuration(45 * min)).toBe("45\u00a0min");
+  expect(formatDuration(23 * 60 * min + 59 * min)).toBe("23\u00a0h 59\u00a0min");
+  expect(formatDuration(25 * 60 * min + 30 * min)).toBe("1\u00a0d 1\u00a0h");
+  expect(formatDuration(75 * 60 * min)).toBe("3\u00a0d 3\u00a0h");
+});
+
 test("streams without a language group under unknown", () => {
   const all = [{ ...stream("a", 10), language: null }];
   const { shown, counts } = applyFilters(all, { min: null, max: null, minFollowers: null, maxFollowers: null, langs: new Set(["unknown"]), sponsors: new Set() });

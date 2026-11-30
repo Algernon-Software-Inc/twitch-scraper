@@ -206,9 +206,10 @@ const Row = memo(function Row({
       <td className="num muted">{s.followers == null ? "—" : formatNumber(s.followers)}</td>
       <ContactsCell stream={s} onOpen={onOpen} />
       <SponsorCell stream={s} />
-      <td className="num muted">
-        <span className={`status-badge${s.live === false ? "" : " status-badge--live"}`}>{s.live === false ? "Offline" : "Live"}</span> {live}
+      <td>
+        <span className={`status-badge${s.live === false ? "" : " status-badge--live"}`}>{s.live === false ? "Offline" : "Live"}</span>
       </td>
+      <td className="num muted">{live}</td>
       <td className="title" title={s.title}>
         {s.title}
       </td>
@@ -275,7 +276,8 @@ export const StreamTable = memo(function StreamTable({ rows, now, sorts, loading
         <col className="c-followers" />
         <col className="c-contacts" />
         <col className="c-sponsors" />
-        <col className="c-live" />
+        <col className="c-status" />
+        <col className="c-time" />
         <col className="c-title" />
       </colgroup>
       <thead>
@@ -285,9 +287,8 @@ export const StreamTable = memo(function StreamTable({ rows, now, sorts, loading
           {header("followers", "Followers", "num")}
           {header("contacts", "Contacts", "c-contacts")}
           {header("sponsors", "Sponsors", "c-sponsors")}
-          <th scope="col" className="num c-live-head" aria-sort={ariaSort("status", "live")}>
-            {sortButton("status", "Status")} {sortButton("live", "Time")}
-          </th>
+          {header("status", "Status", "c-status")}
+          {header("live", "Time", "num c-time")}
           {header("title", "Title", "c-title")}
         </tr>
       </thead>
@@ -295,7 +296,7 @@ export const StreamTable = memo(function StreamTable({ rows, now, sorts, loading
         {skeleton
           ? Array.from({ length: 8 }, (_, i) => (
               <tr key={i} className="skeleton">
-                {Array.from({ length: 7 }, (_, j) => (
+                {Array.from({ length: 8 }, (_, j) => (
                   <td key={j}>
                     <span className="ghost" />
                   </td>

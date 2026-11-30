@@ -171,10 +171,12 @@ export function sortStreams(list: Stream[], sorts: readonly SortSpec[]): Stream[
   });
 }
 
+// Under a day: "3 h 5 min"; from a day on the minutes drop out: "2 d 5 h".
 export function formatDuration(ms: number): string {
   if (!Number.isFinite(ms)) return "—";
   const minutes = Math.max(0, Math.floor(ms / 60000));
   const hours = Math.floor(minutes / 60);
+  if (hours >= 24) return `${Math.floor(hours / 24)}\u00a0d ${hours % 24}\u00a0h`;
   return hours ? `${hours}\u00a0h ${minutes % 60}\u00a0min` : `${minutes}\u00a0min`;
 }
 
