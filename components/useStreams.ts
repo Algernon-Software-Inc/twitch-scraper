@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useReducer, useRef } from "react";
 import { api, errorMessage } from "@/lib/api";
-import { addStreams, ANY_CATEGORY, ANY_CATEGORY_OFFLINE_PAGES, ANY_CATEGORY_PAGES, serverFiltered, SIDECAR_LANGUAGES, tally, type OfflineDays } from "@/lib/dashboard";
+import { addStreams, ANY_CATEGORY, ANY_CATEGORY_OFFLINE_PAGES, serverFiltered, SIDECAR_LANGUAGES, tally, type OfflineDays } from "@/lib/dashboard";
 import type { Category, Source, Stream, StreamsPage } from "@/lib/types";
 
 export type Phase = "idle" | "loading" | "done" | "error";
@@ -24,6 +24,7 @@ export type StreamsState = {
   loadedLanguages: ReadonlySet<string>; // language pages fetched by Load more, so repeats do not refetch
   perLanguageLimit: number; // first-page cap reported by the sidecar (100 for GraphQL)
   applied: AppliedLoad | null;
+  profiles: { checked: number; unavailable: number } | null;
 };
 
 export const initialState: StreamsState = {
@@ -42,12 +43,13 @@ export const initialState: StreamsState = {
   loadedLanguages: new Set(),
   perLanguageLimit: 30,
   applied: null,
+  profiles: null,
 };
 
 type Action =
   | { type: "load-start"; gameId: string; refreshing: boolean; applied: AppliedLoad }
   | { type: "page"; found: number; source: Source; complete: boolean; perLanguageLimit: number }
-  | { type: "rows"; streams: ReadonlyMap<string, Stream>; now: number }
+  | { type: "profiles"; checked: number; unavailable: number }
   | { type: "load-done"; streams: ReadonlyMap<string, Stream>; facets: ReadonlyMap<string, number> | null; now: number; updatedAt: string }
   | { type: "load-error"; error: string }
   | { type: "languages"; codes: readonly string[] }
@@ -67,6 +69,7 @@ export function reducer(state: StreamsState, action: Action): StreamsState {
         loadedLanguages: new Set(),
         loadedGame: action.gameId,
         applied: action.applied,
+        profiles: null,
         refreshing: action.refreshing,
         found: 0,
         phase: "loading",
@@ -74,8 +77,8 @@ export function reducer(state: StreamsState, action: Action): StreamsState {
       };
     case "page":
       return { ...state, found: action.found, source: action.source, complete: action.complete, perLanguageLimit: action.perLanguageLimit };
-    case "rows":
-      return { ...state, streams: action.streams, now: action.now };
+    case "profiles":
+      return { ...state, profiles: { checked: action.checked, unavailable: action.unavailable } };
     case "load-done":
       return {
         ...state,
@@ -134,40 +137,11 @@ const MORE_LANGUAGES = 6;
 // newest and most viewed of the last day, and for longer windows the same of the last week. They run side by side.
 const offlinePasses = (days: number) =>
   (days > 1 ? ["day", "week"] : ["day"]).flatMap((period) => ["time", "views"].map((sort) => ({ period, sort })));
-// Pages arrive without followers and contacts; this many enrichment requests run at once while the next pages load.
-const ENRICH_PARALLEL = 3;
-const clock = () => new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+// Bound upstream work while fetching details for the full roster.
+const ENRICH_PARALLEL = 4;
+const ENRICH_BATCH = 25;
 
 type LoadTarget = { game: Category | null; langs: ReadonlySet<string>; includeOffline?: boolean; offlineDays?: OfflineDays };
-
-// Fills followers, contacts and sponsors into `into` in parallel, so slow enrichment never holds up the next page.
-function enricher(signal: AbortSignal, into: Map<string, Stream>) {
-  const running = new Set<Promise<void>>();
-  let failure: unknown;
-  return {
-    async add(batch: readonly Stream[]) {
-      while (running.size >= ENRICH_PARALLEL) await Promise.race(running);
-      if (failure) throw failure;
-      if (!batch.length) return;
-      const job: Promise<void> = fetch("/api/enrich", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(batch), signal })
-        .then(async (res) => {
-          if (res.status === 401) window.location.assign("/login");
-          const body = (await res.json().catch(() => ({}))) as { streams?: Stream[]; error?: string };
-          if (!res.ok || !body.streams) throw new Error(body.error ?? `The request failed (HTTP ${res.status}).`);
-          for (const stream of body.streams) if (into.has(stream.id)) into.set(stream.id, stream);
-        })
-        .catch((error) => {
-          if (!signal.aborted) failure ??= error;
-        })
-        .finally(() => running.delete(job));
-      running.add(job);
-    },
-    async done() {
-      await Promise.all(running);
-      if (failure) throw failure;
-    },
-  };
-}
 
 // Owns the rows on screen. `load` and `loadMore` always read the latest props and state through
 // `live`, because they run from timers and observers that outlive the render that created them.
@@ -207,7 +181,6 @@ export function useStreams(game: Category | null, langs: ReadonlySet<string>, in
     into: Map<string, Stream>,
     signal: AbortSignal,
     onPage: (found: number) => void,
-    pool: ReturnType<typeof enricher>,
   ) {
     await Promise.all(
       offlinePasses(days).map(async ({ period, sort }) => {
@@ -223,7 +196,6 @@ export function useStreams(game: Category | null, langs: ReadonlySet<string>, in
           for (const stream of fresh) into.set(stream.id, stream);
           cursor = page.cursor ?? "";
           onPage(into.size);
-          await pool.add(fresh);
         } while (cursor);
       }),
     );
@@ -237,7 +209,6 @@ export function useStreams(game: Category | null, langs: ReadonlySet<string>, in
     into: Map<string, Stream>,
     signal: AbortSignal,
     onPage: (found: number) => void,
-    pool: ReturnType<typeof enricher>,
   ) {
     const queue = [...(await api<Category[]>("/api/categories", signal))];
     const period = days > 1 ? "week" : "day";
@@ -254,7 +225,6 @@ export function useStreams(game: Category | null, langs: ReadonlySet<string>, in
           for (const stream of fresh) into.set(stream.id, stream);
           cursor = page.cursor ?? "";
           onPage(into.size);
-          await pool.add(fresh);
           if (!cursor) break;
         }
       }
@@ -273,21 +243,13 @@ export function useStreams(game: Category | null, langs: ReadonlySet<string>, in
       inflight.current?.abort();
       const { signal } = (inflight.current = new AbortController());
       const offline = target.includeOffline ?? live.current.includeOffline;
-      dispatch({ type: "load-start", gameId: game.id, refreshing, applied: { langs, offline, days: target.offlineDays ?? live.current.offlineDays } });
+      const days = target.offlineDays ?? live.current.offlineDays;
+      dispatch({ type: "load-start", gameId: game.id, refreshing, applied: { langs, offline, days } });
 
       const next = new Map<string, Stream>();
       const lang = langs.size ? `&lang=${encodeURIComponent([...langs].join(","))}` : "";
-      const pool = enricher(signal, next);
       let source: Source = "helix";
       let after = "";
-      let drawn = false;
-      let pages = 0;
-      // Rebuilding thousands of rows after every page would stall the tab, so loading redraws twice a second at most.
-      let timer: number | undefined;
-      const publish = () => {
-        timer = undefined;
-        if (!signal.aborted) dispatch({ type: "rows", streams: new Map(next), now: Date.now() });
-      };
 
       try {
         do {
@@ -295,43 +257,61 @@ export function useStreams(game: Category | null, langs: ReadonlySet<string>, in
           if (signal.aborted) return;
           source = page.source ?? "helix";
           addStreams(next, page.streams);
-          // Only Helix pages come without followers and contacts; the sidecar sources already carry what they have.
-          if (!serverFiltered(source)) await pool.add(page.streams);
           after = page.cursor ?? "";
           dispatch({ type: "page", found: next.size, source, complete: page.complete ?? true, perLanguageLimit: page.perLanguageLimit ?? 30 });
-          if (!refreshing) {
-            if (!drawn) {
-              drawn = true;
-              publish();
-            } else if (after && timer === undefined) {
-              timer = window.setTimeout(publish, 500);
-            }
-          }
-        } while (after && !(game.id === ANY_CATEGORY.id && ++pages >= ANY_CATEGORY_PAGES));
+        } while (after);
         // Offline channels only exist for Helix: the sidecar sources cannot list them.
         if (offline && !serverFiltered(source)) {
-          const days = target.offlineDays ?? live.current.offlineDays;
           const onPage = (found: number) => dispatch({ type: "page", found, source, complete: true, perLanguageLimit: 30 });
-          if (game.id === ANY_CATEGORY.id) await walkOfflineTopCategories(singleLanguage(langs), days, next, signal, onPage, pool);
-          else await walkOffline(game, singleLanguage(langs), days, next, signal, onPage, pool);
+          if (game.id === ANY_CATEGORY.id) await walkOfflineTopCategories(singleLanguage(langs), days, next, signal, onPage);
+          else await walkOffline(game, singleLanguage(langs), days, next, signal, onPage);
           if (signal.aborted) return;
         }
-        await pool.done();
         if (signal.aborted) return;
-        // The last page is about to replace the rows, so a pending redraw is moot.
-        window.clearTimeout(timer);
+        if (!serverFiltered(source) && next.size) {
+          const roster = [...next.values()];
+          let offset = 0;
+          let checked = 0;
+          let unavailable = 0;
+          dispatch({ type: "profiles", checked, unavailable });
+          const worker = async () => {
+            while (!signal.aborted && offset < roster.length) {
+              const batch = roster.slice(offset, offset += ENRICH_BATCH);
+              const remaining = new Set(batch.map((row) => row.id));
+              try {
+                const response = await fetch("/api/enrich", {
+                  method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(batch), signal,
+                });
+                if (response.status === 401) window.location.assign("/login");
+                if (!response.ok) throw new Error(`The request failed (HTTP ${response.status}).`);
+                for (const line of (await response.text()).split("\n")) {
+                  if (!line) continue;
+                  const row = JSON.parse(line) as Stream;
+                  if (remaining.delete(row.id)) next.set(row.id, row);
+                }
+              } catch (error) {
+                if (signal.aborted) return;
+                console.warn("Could not load a streamer profile batch:", error);
+              }
+              if (signal.aborted) return;
+              checked += batch.length;
+              unavailable += remaining.size;
+              dispatch({ type: "profiles", checked, unavailable });
+            }
+          };
+          await Promise.all(Array.from({ length: Math.min(ENRICH_PARALLEL, Math.ceil(roster.length / ENRICH_BATCH)) }, worker));
+          if (signal.aborted) return;
+        }
         dispatch({
           type: "load-done",
           streams: next,
           facets: langs.size ? null : tally(next.values()),
           now: Date.now(),
-          updatedAt: clock(),
+          updatedAt: new Date().toISOString(),
         });
         if (serverFiltered(source) && !state.languages.length) void loadLanguages();
       } catch (error) {
         if (!signal.aborted) dispatch({ type: "load-error", error: errorMessage(error) });
-      } finally {
-        window.clearTimeout(timer);
       }
     },
     [loadLanguages],
@@ -363,13 +343,12 @@ export function useStreams(game: Category | null, langs: ReadonlySet<string>, in
         source: page.source ?? "selenium",
         perLanguageLimit: page.perLanguageLimit,
         now: Date.now(),
-        updatedAt: clock(),
+        updatedAt: new Date().toISOString(),
       });
     } catch (error) {
       if (!signal.aborted) dispatch({ type: "more-error", error: errorMessage(error) });
     }
   }, [loadLanguages]);
-
 
   return { state, load, loadMore };
 }

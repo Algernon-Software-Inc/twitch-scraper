@@ -170,7 +170,6 @@ export function Dashboard() {
     sortStreams(shown, sorts);
     return { total: all.length, shown, counts, totals, viewers: shown.reduce((sum, s) => sum + s.viewers, 0) };
   }, [state.streams, min, max, minFollowers, maxFollowers, hideOpened, opened, langs, sponsorFilter, status, contactFilter, sorts]);
-
   const sponsorFacets = useMemo(() => {
     const any = new Set<string>();
     const brands = new Map<string, { id: string; name: string; streams: Set<string> }>();
@@ -407,6 +406,7 @@ export function Dashboard() {
               updatedAt={state.updatedAt}
               phase={state.phase}
               found={state.found}
+              profiles={state.profiles}
               showRefresh={game !== null && note?.action !== "retry"}
               pending={needsRefresh}
               onRefresh={load}
@@ -414,7 +414,17 @@ export function Dashboard() {
           </div>
           <Notice note={note} onAction={onNoticeAction} />
           {(skeleton || view.shown.length > 0) && (
-            <StreamTable rows={view.shown} now={state.now} sorts={sorts} loading={loading} stale={state.refreshing} opened={opened} onOpen={markOpened} onUnmark={unmarkOpened} onSort={sortBy} />
+            <StreamTable
+              rows={view.shown}
+              now={state.now}
+              sorts={sorts}
+              loading={loading}
+              stale={state.refreshing}
+              opened={opened}
+              onOpen={markOpened}
+              onUnmark={unmarkOpened}
+              onSort={sortBy}
+            />
           )}
           {canLoadMore(state, game, langs) && (
             <div className="more-actions">

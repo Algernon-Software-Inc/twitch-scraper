@@ -185,7 +185,7 @@ const Row = memo(function Row({
   onUnmark: (stream: Stream) => void;
 }) {
   return (
-    <tr data-opened={opened ? "" : undefined} data-offline={s.live === false ? "" : undefined}>
+    <tr data-id={s.id} data-opened={opened ? "" : undefined} data-offline={s.live === false ? "" : undefined}>
       <td className="person" title={s.name}>
         <div className="person__line">
         <a href={`https://www.twitch.tv/${encodeURIComponent(s.login)}`} target="_blank"
@@ -217,6 +217,10 @@ const Row = memo(function Row({
   );
 });
 
+// Only the rows near the viewport are in the DOM; the rest are one spacer each. Rows are one line tall, so a measured height is enough.
+const OVERSCAN = 15;
+const ROW_FALLBACK = 44;
+
 type Props = {
   rows: readonly Stream[];
   now: number;
@@ -232,6 +236,48 @@ type Props = {
 export const StreamTable = memo(function StreamTable({ rows, now, sorts, loading, stale, opened, onOpen, onUnmark, onSort }: Props) {
   const skeleton = loading && rows.length === 0;
   const [nameWidth, setNameWidth] = useState<number | null>(null);
+  const body = useRef<HTMLTableSectionElement>(null);
+  const nameWidths = useRef({ font: "", widths: new Map<string, number>() });
+
+  // Windowing: which slice of `rows` is rendered, from the scroll position and the measured row height.
+  const [span, setSpan] = useState({ start: 0, end: 60 });
+  const rowHeight = useRef(ROW_FALLBACK);
+  const recompute = useRef<() => void>(() => {});
+  useEffect(() => {
+    let frame = 0;
+    recompute.current = () => {
+      const el = body.current;
+      if (!el) return;
+      const top = -el.getBoundingClientRect().top;
+      const height = rowHeight.current;
+      const start = Math.max(0, Math.floor(top / height) - OVERSCAN);
+      const end = Math.ceil((top + window.innerHeight) / height) + OVERSCAN;
+      // Rounded to tens so a slow scroll does not render again on every row.
+      const qStart = start - (start % 10);
+      const qEnd = end + (10 - (end % 10));
+      setSpan((prev) => (prev.start === qStart && prev.end === qEnd ? prev : { start: qStart, end: qEnd }));
+    };
+    const schedule = () => {
+      if (!frame) frame = requestAnimationFrame(() => ((frame = 0), recompute.current()));
+    };
+    recompute.current();
+    window.addEventListener("scroll", schedule, { passive: true });
+    window.addEventListener("resize", schedule);
+    return () => {
+      window.removeEventListener("scroll", schedule);
+      window.removeEventListener("resize", schedule);
+      cancelAnimationFrame(frame);
+    };
+  }, []);
+  useEffect(() => {
+    recompute.current();
+    const first = body.current?.querySelector<HTMLElement>("tr[data-id]");
+    const height = first?.getBoundingClientRect().height;
+    if (height && Math.abs(height - rowHeight.current) > 0.5) {
+      rowHeight.current = height;
+      recompute.current();
+    }
+  }, [rows, span]);
 
   // The streamer column hugs its widest name instead of taking a fixed share.
   useEffect(() => {
@@ -241,11 +287,17 @@ export const StreamTable = memo(function StreamTable({ rows, now, sorts, loading
     const cell = document.querySelector<HTMLElement>("#ledger td.person");
     const font = cell ? getComputedStyle(cell.querySelector("a") ?? cell) : getComputedStyle(document.body);
     context.font = `${font.fontWeight} ${font.fontSize} ${font.fontFamily}`;
-    let widest = context.measureText("Streamer").width;
-    for (const row of rows) {
-      const badge = opened.has(row.id) ? context.measureText("Opened").width + 34 : 0;
-      widest = Math.max(widest, context.measureText(row.name || row.login).width + badge);
-    }
+    // Measuring thousands of names on every redraw is slow; a name is measured once per font.
+    if (nameWidths.current.font !== context.font) nameWidths.current = { font: context.font, widths: new Map() };
+    const { widths } = nameWidths.current;
+    const measure = (text: string) => {
+      let width = widths.get(text);
+      if (width === undefined) widths.set(text, (width = context.measureText(text).width));
+      return width;
+    };
+    const badgeWidth = measure("Opened") + 34;
+    let widest = measure("Streamer");
+    for (const row of rows) widest = Math.max(widest, measure(row.name || row.login) + (opened.has(row.id) ? badgeWidth : 0));
     setNameWidth(Math.ceil(widest) + 20);
   }, [rows, opened]);
 
@@ -292,7 +344,7 @@ export const StreamTable = memo(function StreamTable({ rows, now, sorts, loading
           {header("title", "Title", "c-title")}
         </tr>
       </thead>
-      <tbody id="rows">
+      <tbody id="rows" ref={body}>
         {skeleton
           ? Array.from({ length: 8 }, (_, i) => (
               <tr key={i} className="skeleton">
@@ -303,7 +355,28 @@ export const StreamTable = memo(function StreamTable({ rows, now, sorts, loading
                 ))}
               </tr>
             ))
-          : rows.map((s) => <Row key={s.id} stream={s} live={s.live === false ? `${formatDuration(now - Date.parse(s.startedAt ?? ""))} ago` : formatDuration(now - Date.parse(s.startedAt ?? ""))} opened={opened.has(s.id)} onOpen={onOpen} onUnmark={onUnmark} />)}
+          : (() => {
+              const start = Math.min(span.start, rows.length);
+              const end = Math.min(span.end, rows.length);
+              const height = rowHeight.current;
+              return (
+                <>
+                  {start > 0 && (
+                    <tr className="spacer" aria-hidden="true">
+                      <td colSpan={8} style={{ height: start * height }} />
+                    </tr>
+                  )}
+                  {rows.slice(start, end).map((s) => (
+                    <Row key={s.id} stream={s} live={s.live === false ? `${formatDuration(now - Date.parse(s.startedAt ?? ""))} ago` : formatDuration(now - Date.parse(s.startedAt ?? ""))} opened={opened.has(s.id)} onOpen={onOpen} onUnmark={onUnmark} />
+                  ))}
+                  {end < rows.length && (
+                    <tr className="spacer" aria-hidden="true">
+                      <td colSpan={8} style={{ height: (rows.length - end) * height }} />
+                    </tr>
+                  )}
+                </>
+              );
+            })()}
       </tbody>
     </table>
   );

@@ -54,7 +54,6 @@ query($slug: String!, $first: Int!, $languages: [Language!]!) {
 GQL_PAGE_SIZE = 100
 
 PAGE_WAIT_SECONDS = 25
-CACHE_TTL_SECONDS = int(os.environ.get("CACHE_TTL_SECONDS", "45"))
 log = logging.getLogger(__name__)
 
 
@@ -312,12 +311,9 @@ def parse_streams(payload) -> tuple[list[dict], dict]:
 
 
 class SeleniumScraper:
-    def __init__(self, ttl: int = CACHE_TTL_SECONDS):
+    def __init__(self):
         self._lock = threading.Lock()
         self._driver = None
-        self._cache: dict[str, dict] = {}
-        self._language_cache: dict[tuple[str, str], dict] = {}
-        self._ttl = ttl
 
     def _create_driver(self):
         options = Options()
@@ -360,9 +356,6 @@ class SeleniumScraper:
 
     def driver_ready(self) -> bool:
         return self._driver is not None
-
-    def cache_size(self) -> int:
-        return len(self._cache) + len(self._language_cache)
 
     @staticmethod
     def _click(driver, element):
@@ -571,8 +564,6 @@ class SeleniumScraper:
             "perLanguageLimit": per_language_limit,
             "fetchedAt": _now_iso(),
             "note": note,
-            "cachedAt": time.monotonic(),
-            "cached": False,
         }
 
     def _run_with_retry(self, operation):
@@ -615,7 +606,6 @@ class SeleniumScraper:
                 source="graphql",
                 per_language_limit=GQL_PAGE_SIZE,
             )
-            self._language_cache[(slug, code)] = result
         else:
             result = self._result(
                 streams,
@@ -624,7 +614,6 @@ class SeleniumScraper:
                 source="graphql",
                 per_language_limit=GQL_PAGE_SIZE,
             )
-            self._cache[slug] = result
         return {**result, "streams": list(streams)}
 
     def _fetch_unfiltered(self, slug: str) -> dict:
@@ -647,7 +636,6 @@ class SeleniumScraper:
                 "Selenium read of Twitch's public directory. Twitch renders the first 30 live "
                 "channels and rejects deeper cursor pagination, so this is not a full listing.",
             )
-            self._cache[slug] = result
             return {**result, "streams": list(streams)}
 
         return self._run_with_retry(operation)
@@ -686,7 +674,6 @@ class SeleniumScraper:
                 f"Selenium read of Twitch's {label} language filter. Twitch renders at most 30 live "
                 "channels per language and rejects deeper pagination, so this is not a full listing.",
             )
-            self._language_cache[(slug, code)] = result
             return {**result, "streams": list(streams)}
 
         return self._run_with_retry(operation)
@@ -695,9 +682,6 @@ class SeleniumScraper:
         codes = tuple(sorted({code.lower() for code in languages if code}))
         with self._lock:
             if not codes:
-                cached = self._cache.get(slug)
-                if cached and time.monotonic() - cached["cachedAt"] < self._ttl:
-                    return {**cached, "streams": list(cached["streams"]), "cached": True}
                 try:
                     return self._fetch_gql(slug)
                 except TwitchError as error:
@@ -708,10 +692,6 @@ class SeleniumScraper:
             for code in codes:
                 if code not in LANGUAGE_LABELS:
                     raise TwitchError(400, f"Unsupported language code: {code}.")
-                cached = self._language_cache.get((slug, code))
-                if cached and time.monotonic() - cached["cachedAt"] < self._ttl:
-                    results.append(cached)
-                    continue
                 try:
                     results.append(self._fetch_gql(slug, code))
                 except TwitchError as error:
@@ -737,6 +717,4 @@ class SeleniumScraper:
                     f"Twitch first page for {labels}; up to {per_limit} channels per language. "
                     "Deeper pagination is not available."
                 ),
-                "cachedAt": time.monotonic(),
-                "cached": False,
             }

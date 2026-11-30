@@ -1,0 +1,14 @@
+*
+!package.json
+!bun.lock
+!app/
+!app/**
+!components/
+!components/**
+!lib/
+!lib/**
+!scripts/
+!scripts/**
+!next.config.ts
+!tsconfig.json
+!proxy.ts

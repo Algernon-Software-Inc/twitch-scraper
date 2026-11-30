@@ -60,3 +60,13 @@ test("loading more languages merges a repeated streamer once and remembers the p
   expect(Object.fromEntries(more.languageFacets)).toEqual({ en: 1, es: 1 });
   expect(more.phase).toBe("done");
 });
+
+test("scrape progress does not replace the previous roster before completion", () => {
+  const refreshing = reducer(loaded(), { type: "load-start", gameId: "1", refreshing: true, applied });
+  const listed = reducer(refreshing, { type: "page", found: 2, source: "helix", complete: true, perLanguageLimit: 30 });
+  const checking = reducer(listed, { type: "profiles", checked: 1, unavailable: 0 });
+  expect([...checking.streams.keys()]).toEqual(["a"]);
+  const done = reducer(checking, { type: "load-done", streams: new Map([["b", stream("b", 50)], ["c", stream("c", 1)]]),
+    facets: null, now: 2, updatedAt: "10:05" });
+  expect([...done.streams.keys()]).toEqual(["b", "c"]);
+});

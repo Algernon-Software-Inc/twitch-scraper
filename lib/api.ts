@@ -8,7 +8,7 @@ export function errorMessage(error: unknown): string {
 export async function api<T>(path: string, signal?: AbortSignal): Promise<T> {
   let res: Response;
   try {
-    res = await fetch(path, { signal });
+    res = await fetch(path, { signal, cache: "no-store" });
   } catch (error) {
     if (signal?.aborted) throw error;
     throw new Error("Could not reach the dashboard server. Check your connection and try again.");

@@ -49,6 +49,10 @@ export type Stream = {
   // Enriched from the channel description, social links and panels.
   contacts?: Contact[];
   sponsors?: Sponsor[];
+  // Only indexed rows set these; an incomplete lookup is not proof of no contacts or sponsors.
+  profileChecked?: boolean;
+  profilePending?: boolean;
+  profileStale?: boolean;
   tags?: string[];
 };
 

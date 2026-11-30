@@ -257,6 +257,7 @@ main { display: grid; gap: var(--space-md); padding-block: var(--space-sm) var(-
 
 .skeleton .ghost { display: block; height: 0.75rem; border-radius: var(--radius-chip); background: var(--color-rule); }
 .skeleton td { height: 2.75rem; }
+.ledger tr.spacer td { padding: 0; border: 0; }
 .skeleton td:nth-child(1) .ghost { width: 60%; }
 .skeleton td:nth-child(2) .ghost { width: 40%; margin-left: auto; }
 .skeleton td:nth-child(3) .ghost { width: 40%; margin-left: auto; }

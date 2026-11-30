@@ -6,9 +6,8 @@ import type { Category, Contact, ContactKind, Source, SponsorCategory, Stream } 
 export const OFFLINE_DAYS = [1, 3, 5, 7] as const;
 export type OfflineDays = (typeof OFFLINE_DAYS)[number];
 
-// Not a Twitch category: id "0" asks for live streams from every category (the most-watched ones only).
+// Not a Twitch category: id "0" asks for live streams from every category.
 export const ANY_CATEGORY: Category = { id: "0", name: "Any category" };
-export const ANY_CATEGORY_PAGES = 10;
 
 // Offline channels are read from the most-watched recent broadcasts of today's top categories: this many pages each.
 export const ANY_CATEGORY_OFFLINE_PAGES = 2;
@@ -46,7 +45,7 @@ export function matchesContactFilter(stream: Stream, filter: ReadonlySet<string>
   if (!filter.size) return true;
   const contacts = streamContacts(stream);
   for (const token of filter) {
-    if (token === "any" ? contacts.length > 0 : token === "none" ? contacts.length === 0 : contacts.some((c) => `kind:${c.kind}` === token)) return true;
+    if (token === "any" ? contacts.length > 0 : token === "none" ? contacts.length === 0 && stream.profileChecked !== false && !stream.profileStale : contacts.some((c) => `kind:${c.kind}` === token)) return true;
   }
   return false;
 }

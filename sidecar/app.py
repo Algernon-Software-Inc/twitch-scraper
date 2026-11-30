@@ -4,8 +4,7 @@ Run from the repository root:
 
     python sidecar/app.py
 
-The first stream request starts headless Chrome and takes several seconds;
-later requests hit a short-lived cache.
+Every stream request fetches fresh data; the first Selenium request may need to start Chrome.
 """
 
 from __future__ import annotations
@@ -85,7 +84,6 @@ def health():
         {
             "status": "ok",
             "driverReady": scraper.driver_ready(),
-            "cacheEntries": scraper.cache_size(),
         }
     )
 

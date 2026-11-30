@@ -6,9 +6,8 @@ import { isIP } from "node:net";
 
 const MAX_HOPS = 6;
 const TIMEOUT_MS = 4000;
-const PARALLEL = 8;
-const TTL = 24 * 60 * 60_000;
-const CACHE_LIMIT = 5000;
+const linkParallel = Number(process.env.CHANNEL_LINK_PARALLEL ?? 8);
+const PARALLEL = Number.isInteger(linkParallel) && linkParallel >= 1 && linkParallel <= 100 ? linkParallel : 8;
 
 // Platforms that never redirect to a sponsor; skipping them saves most of the requests.
 const SKIP_HOSTS = [
@@ -18,7 +17,6 @@ const SKIP_HOSTS = [
   "wikipedia.org", "google.com", "github.com",
 ];
 
-const cache = new Map<string, { expiresAt: number; hops: string[] }>();
 
 const skipped = (host: string) => SKIP_HOSTS.some((known) => host === known || host.endsWith(`.${known}`));
 
@@ -75,7 +73,7 @@ async function pageText(res: Response): Promise<{ text: string; refresh: string 
 }
 
 // Every URL visited after the first one, then the final page's title and description; null entries never occur.
-async function follow(start: string): Promise<string[]> {
+async function follow(start: string): Promise<{ hops: string[]; complete: boolean }> {
   const found: string[] = [];
   let current = start;
   for (let i = 0; i < MAX_HOPS; i++) {
@@ -86,8 +84,8 @@ async function follow(start: string): Promise<string[]> {
       break;
     }
     if (url.protocol !== "https:" && url.protocol !== "http:") break;
-    if (i > 0 && skipped(url.hostname)) break;
-    if (!(await safeHost(url.hostname))) break;
+    if (i > 0 && skipped(url.hostname)) return { hops: found, complete: true };
+    if (!(await safeHost(url.hostname))) return { hops: found, complete: false };
     let location: string | null = null;
     try {
       const res = await fetch(url, {
@@ -105,31 +103,40 @@ async function follow(start: string): Promise<string[]> {
         else if (page.text) found.push(page.text);
       } else {
         void res.body?.cancel();
+        if (!res.ok && res.status !== 404 && res.status !== 410) return { hops: found, complete: false };
       }
     } catch {
-      break;
+      return { hops: found, complete: false };
     }
-    if (!location) break;
+    if (!location) return { hops: found, complete: true };
     current = new URL(location, url).href;
     found.push(current);
   }
-  return found;
+  return { hops: found, complete: false };
 }
 
-async function resolveOne(url: string): Promise<string[]> {
-  const hit = cache.get(url);
-  if (hit && hit.expiresAt > Date.now()) return hit.hops;
-  const hops = await follow(url);
-  if (cache.size >= CACHE_LIMIT) {
-    const oldest = cache.keys().next().value;
-    if (oldest) cache.delete(oldest);
+// Every request to a channel's link goes through one gate: channels resolve their links side by side, so the limit has to be global.
+let active = 0;
+const waiting: (() => void)[] = [];
+async function gated<T>(task: () => Promise<T>): Promise<T> {
+  if (active >= PARALLEL) {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    waiting.push(resolve);
+    await promise;
   }
-  cache.set(url, { expiresAt: Date.now() + TTL, hops });
-  return hops;
+  else active++;
+  try {
+    return await task();
+  } finally {
+    const next = waiting.shift();
+    if (next) next();
+    else active--;
+  }
 }
 
-// Maps each link that redirects to the URLs it passes through; links that do not redirect are left out.
-export async function resolveRedirects(urls: Iterable<string>): Promise<Map<string, string[]>> {
+
+
+export async function inspectRedirects(urls: Iterable<string>) {
   const queue = [...new Set(urls)].filter((url) => {
     try {
       return !skipped(new URL(url).hostname);
@@ -138,12 +145,14 @@ export async function resolveRedirects(urls: Iterable<string>): Promise<Map<stri
     }
   });
   const resolved = new Map<string, string[]>();
+  let complete = true;
   const worker = async () => {
     for (let url = queue.pop(); url; url = queue.pop()) {
-      const hops = await resolveOne(url);
+      const { hops, complete: checked } = await gated(() => follow(url));
+      complete &&= checked;
       if (hops.length) resolved.set(url, hops);
     }
   };
   await Promise.all(Array.from({ length: Math.min(PARALLEL, queue.length) }, worker));
-  return resolved;
+  return { resolved, complete };
 }

@@ -1,6 +1,6 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import { request as httpsRequest } from "node:https";
-import { resolveRedirects } from "./redirects";
+import { inspectRedirects } from "./redirects";
 import { HttpError } from "./route";
 import { extractContacts, type ContactSource } from "./contacts";
 import { matchSponsors, mergeSponsors } from "./sponsors";
@@ -140,32 +140,10 @@ type Enrichment = {
   socials: Social[];
   panels: Panel[];
   sources: ContactSource[];
+  complete: boolean;
 };
 
-// Channel metadata changes slowly; reuse it across page loads, refreshes and lookups.
-const ENRICHMENT_TTL = 10 * 60_000;
-const ENRICHMENT_LIMIT = 5000;
 const BATCH_SIZE = 25;
-const enrichmentCache = new Map<string, { expiresAt: number; value: Enrichment }>();
-
-function cachedEnrichment(login: string): Enrichment | undefined {
-  const hit = enrichmentCache.get(login);
-  if (!hit) return undefined;
-  if (hit.expiresAt <= Date.now()) {
-    enrichmentCache.delete(login);
-    return undefined;
-  }
-  return hit.value;
-}
-
-function rememberEnrichment(login: string, value: Enrichment) {
-  if (enrichmentCache.size >= ENRICHMENT_LIMIT) {
-    const oldest = enrichmentCache.keys().next().value;
-    if (oldest) enrichmentCache.delete(oldest);
-  }
-  enrichmentCache.set(login, { expiresAt: Date.now() + ENRICHMENT_TTL, value });
-}
-
 // Prefer a normal channel link over a ?direct message link for the Telegram column.
 function telegramFromContacts(contacts: readonly Contact[]): string | null {
   const links = contacts.filter((contact) => contact.kind === "telegram");
@@ -214,67 +192,64 @@ async function fetchChannelBatchResilient(logins: string[], tries = 3): Promise<
   return [...entries, ...retried];
 }
 
-async function channelExtras(logins: string[]): Promise<Map<string, Enrichment>> {
+// `onReady` hears about each channel the moment its own data is complete (its batch answered and its links followed),
+// so a caller can show it without waiting for the rest.
+async function channelExtras(logins: string[], onReady?: (login: string, value: Enrichment) => void): Promise<Map<string, Enrichment>> {
   const found = new Map<string, Enrichment>();
-  const missing: string[] = [];
-  for (const login of new Set(logins.map((login) => login.toLowerCase()))) {
-    const cached = cachedEnrichment(login);
-    if (cached) found.set(login, cached);
-    else missing.push(login);
-  }
-  if (!missing.length) return found;
+  const missing = [...new Set(logins.map((login) => login.toLowerCase()))];
 
   const batches: string[][] = [];
   for (let i = 0; i < missing.length; i += BATCH_SIZE) batches.push(missing.slice(i, i + BATCH_SIZE));
-  const results = await Promise.allSettled(batches.map((batch) => fetchChannelBatchResilient(batch)));
-  const pending: { login: string; followers: number | null; description: string | null; socials: Social[]; panels: Panel[]; sources: ContactSource[]; links: string[] }[] = [];
-  for (const result of results) {
-    if (result.status === "rejected") {
-      console.error("Could not enrich a channel batch:", result.reason);
-      continue;
-    }
-    for (const entry of result.value) {
-      const user = entry.data?.user;
-      if (!user?.login) continue;
-      const sources: ContactSource[] = [];
-      const links: string[] = [];
-      if (user.description) {
-        sources.push({ text: user.description, website: true });
-        links.push(...(user.description.match(/https?:\/\/[^\s<>"')\]]+/gi) ?? []));
-      }
-      const socials = user.channel?.socialMedias ?? [];
-      for (const social of socials) {
-        if (social.url) {
-          sources.push({ text: social.url, label: social.title ?? social.name ?? null });
-          links.push(social.url);
-        }
-      }
-      const panels = user.panels ?? [];
-      for (const panel of panels) {
-        const text = [panel.title, panel.description, panel.linkURL, panel.imageURL]
-          .filter((part): part is string => Boolean(part))
-          .join("\n");
-        if (text) sources.push({ text });
-        if (panel.linkURL) links.push(panel.linkURL);
-      }
-      pending.push({ login: user.login.toLowerCase(), followers: user.followers?.totalCount ?? null, description: user.description ?? null, socials, panels, sources, links });
-    }
-  }
+  // Batches and channels run on their own: a slow sponsor link holds up its channel only.
+  const results = await Promise.allSettled(
+    batches.map(async (batch) => {
+      const entries = await fetchChannelBatchResilient(batch);
+      await Promise.all(
+        entries.map(async (entry) => {
+          const user = entry.data?.user;
+          if (!user?.login) return;
+          const sources: ContactSource[] = [];
+          const links: string[] = [];
+          if (user.description) {
+            sources.push({ text: user.description, website: true });
+            links.push(...(user.description.match(/https?:\/\/[^\s<>"')\]]+/gi) ?? []));
+          }
+          const socials = user.channel?.socialMedias ?? [];
+          for (const social of socials) {
+            if (social.url) {
+              sources.push({ text: social.url, label: social.title ?? social.name ?? null });
+              links.push(social.url);
+            }
+          }
+          const panels = user.panels ?? [];
+          for (const panel of panels) {
+            const text = [panel.title, panel.description, panel.linkURL, panel.imageURL]
+              .filter((part): part is string => Boolean(part))
+              .join("\n");
+            if (text) sources.push({ text });
+            if (panel.linkURL) links.push(panel.linkURL);
+          }
 
-  // Panel links are often short or affiliate URLs; where they lead is what names the sponsor.
-  const redirects = await resolveRedirects(pending.flatMap((p) => p.links)).catch((error) => {
-    console.error("Could not follow channel links:", error);
-    return new Map<string, string[]>();
-  });
-  for (const { login, followers, description, socials, panels, sources, links } of pending) {
-    for (const link of links) {
-      const hops = redirects.get(link);
-      if (hops) sources.push({ text: hops.join("\n") });
-    }
-    const contacts = extractContacts(sources);
-    const enrichment: Enrichment = { telegram: telegramFromContacts(contacts), followers, description, socials, panels, sources };
-    found.set(login, enrichment);
-    rememberEnrichment(login, enrichment);
+          // Panel links are often short or affiliate URLs; where they lead is what names the sponsor.
+          const redirects = await inspectRedirects(links).catch((error) => {
+            console.error("Could not follow channel links:", error);
+            return { resolved: new Map<string, string[]>(), complete: false };
+          });
+          for (const link of links) {
+            const hops = redirects.resolved.get(link);
+            if (hops) sources.push({ text: hops.join("\n") });
+          }
+          const contacts = extractContacts(sources);
+          const login = user.login.toLowerCase();
+          const enrichment: Enrichment = { telegram: telegramFromContacts(contacts), followers: user.followers?.totalCount ?? null, description: user.description ?? null, socials, panels, sources, complete: redirects.complete && !entry.errors?.length && Array.isArray(user.panels) && Array.isArray(user.channel?.socialMedias) };
+          found.set(login, enrichment);
+          onReady?.(login, enrichment);
+        }),
+      );
+    }),
+  );
+  for (const result of results) {
+    if (result.status === "rejected") console.error("Could not enrich a channel batch:", result.reason);
   }
   return found;
 }
@@ -317,52 +292,66 @@ const basic = (items: Listed[]): Stream[] =>
     tags: s.tags,
   }));
 
-// Adds followers, contacts and sponsors to a page of channels, live or not.
-async function enrich(items: Listed[]): Promise<Stream[]> {
-  let extras = new Map<string, Enrichment>();
+// One channel as listed plus what is known about it: followers, contacts and sponsors, live or not.
+function composeStream(s: Listed, extra: Enrichment | undefined, fallbackDescription: string | undefined): Stream {
+  const description = extra?.description ?? fallbackDescription;
+  const sources = [...(extra?.sources ?? [])];
+  if (!extra?.description && description) sources.push({ text: description, website: true });
+  if (s.title) sources.push({ text: s.title });
+  const contacts = extractContacts(sources);
+  const sponsors = mergeSponsors(
+    matchSponsors([...sources.map((source) => source.text ?? ""), ...(s.tags ?? [])]),
+    discoverSponsors(sources, { login: s.login, name: s.name }),
+  );
+  return {
+    id: s.id,
+    login: s.login,
+    name: s.name,
+    viewers: s.viewers,
+    language: s.language,
+    title: s.title,
+    startedAt: s.startedAt,
+    live: s.live,
+    telegram: telegramFromContacts(contacts) ?? telegramFromDescription(description) ?? extra?.telegram ?? null,
+    followers: extra?.followers ?? null,
+    contacts,
+    sponsors,
+    tags: s.tags,
+  };
+}
+
+// `onStream` hears about each channel as soon as its own followers, contacts and sponsors are known.
+async function enrich(items: Listed[], onStream?: (stream: Stream) => void): Promise<Stream[]> {
+  const byLogin = new Map<string, Listed[]>();
+  for (const item of items) {
+    const login = item.login.toLowerCase();
+    byLogin.set(login, [...(byLogin.get(login) ?? []), item]);
+  }
+  const done = new Map<string, Stream>();
+  const emit = (stream: Stream) => {
+    done.set(stream.id, stream);
+    onStream?.(stream);
+  };
   try {
-    extras = await channelExtras(items.map((s) => s.login));
+    await channelExtras(items.map((s) => s.login), (login, extra) => {
+      for (const item of byLogin.get(login) ?? []) if (!done.has(item.id)) emit(composeStream(item, extra, undefined));
+    });
   } catch (error) {
     console.error("Could not fetch channel followers and social links:", error);
   }
 
   // Helix descriptions are only a fallback for when Twitch's GraphQL is unavailable.
   let descriptions = new Map<string, string>();
-  if (!extras.size) {
+  if (!done.size) {
     try {
       descriptions = await descriptionsFor(items.map((s) => s.id));
     } catch (error) {
       console.error("Could not fetch channel descriptions:", error);
     }
   }
-
-  return items.map((s): Stream => {
-    const extra = extras.get(s.login.toLowerCase());
-    const description = extra?.description ?? descriptions.get(s.id);
-    const sources = [...(extra?.sources ?? [])];
-    if (!extra?.description && description) sources.push({ text: description, website: true });
-    if (s.title) sources.push({ text: s.title });
-    const contacts = extractContacts(sources);
-    const sponsors = mergeSponsors(
-      matchSponsors([...sources.map((source) => source.text ?? ""), ...(s.tags ?? [])]),
-      discoverSponsors(sources, { login: s.login, name: s.name }),
-    );
-    return {
-      id: s.id,
-      login: s.login,
-      name: s.name,
-      viewers: s.viewers,
-      language: s.language,
-      title: s.title,
-      startedAt: s.startedAt,
-      live: s.live,
-      telegram: telegramFromContacts(contacts) ?? telegramFromDescription(description) ?? extra?.telegram ?? null,
-      followers: extra?.followers ?? null,
-      contacts,
-      sponsors,
-      tags: s.tags,
-    };
-  });
+  // Channels Twitch had nothing for still get a row of their own.
+  for (const item of items) if (!done.has(item.id)) emit(composeStream(item, undefined, descriptions.get(item.id)));
+  return items.map((s) => done.get(s.id)!);
 }
 
 type HelixVideo = {
@@ -400,30 +389,10 @@ async function recentStreams(gameId: string, language: string, sort: string, per
 }
 
 export async function streams(url: URL): Promise<Response> {
-  const key = url.pathname + url.search;
-  const hit = streamsCache.get(key);
-  if (hit && hit.expiresAt > Date.now()) {
-    return new Response(hit.body, { headers: { "Content-Type": "application/json" } });
-  }
   const response = await buildStreams(url);
-  const body = await response.text();
-  if (response.ok) {
-    if (streamsCache.size >= STREAMS_LIMIT) {
-      const oldest = streamsCache.keys().next().value;
-      if (oldest) streamsCache.delete(oldest);
-    }
-    streamsCache.set(key, { expiresAt: Date.now() + STREAMS_TTL, body });
-  }
-  return new Response(body, {
-    status: response.status,
-    headers: { "Content-Type": response.headers.get("content-type") ?? "application/json" },
-  });
+  response.headers.set("Cache-Control", "no-store");
+  return response;
 }
-
-// Live pages are reused briefly: a refresh should not re-walk every cursor or re-enrich every channel.
-const STREAMS_TTL = 30_000;
-const STREAMS_LIMIT = 300;
-const streamsCache = new Map<string, { expiresAt: number; body: string }>();
 
 async function buildStreams(url: URL): Promise<Response> {
   const gameId = url.searchParams.get("game_id") ?? "";
@@ -468,6 +437,23 @@ async function buildStreams(url: URL): Promise<Response> {
   return Response.json({ streams: fast ? basic(listed) : await enrich(listed), cursor: page.pagination?.cursor ?? null });
 }
 
+export async function collectRosterPage(params: URLSearchParams) {
+  const url = new URL(`http://localhost/api/streams?${params}`);
+  const response = await buildStreams(url);
+  const page = await response.json() as { streams: Listed[]; cursor: string | null };
+  return { cursor: page.cursor, streams: page.streams.map((row) => composeStream(row, undefined, undefined)) };
+}
+
+export async function collectProfileFacts(rows: Stream[]) {
+  const extras = await channelExtras(rows.map((row) => row.login));
+  return rows.flatMap((row) => {
+    const extra = extras.get(row.login.toLowerCase());
+    if (!extra) return [];
+    const { followers, contacts, sponsors, telegram } = composeStream({ ...row, live: row.live !== false, title: "", tags: undefined }, extra, undefined);
+    return [{ id: row.id, complete: extra.complete, facts: { followers, contacts, sponsors, telegram }, evidence: extra.sources }];
+  });
+}
+
 // Followers, contacts and sponsors for channels the client already has (the "fast" pages come without them).
 export async function enrichRequest(request: Request): Promise<Response> {
   const body: unknown = await request.json().catch(() => null);
@@ -493,7 +479,26 @@ export async function enrichRequest(request: Request): Promise<Response> {
       tags: Array.isArray(raw.tags) ? raw.tags.filter((tag): tag is string => typeof tag === "string").slice(0, 20) : undefined,
     };
   });
-  return Response.json({ streams: await enrich(items) });
+  // One JSON stream per channel, sent the moment that channel is ready.
+  const encoder = new TextEncoder();
+  let cancelled = false;
+  const stream = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      try {
+        await enrich(items, (done) => {
+          if (!cancelled) controller.enqueue(encoder.encode(`${JSON.stringify(done)}\n`));
+        });
+        if (!cancelled) controller.close();
+      } catch (error) {
+        console.error(error);
+        if (!cancelled) controller.error(error);
+      }
+    },
+    cancel() {
+      cancelled = true;
+    },
+  });
+  return new Response(stream, { headers: { "Content-Type": "application/x-ndjson; charset=utf-8", "Cache-Control": "no-store" } });
 }
 
 export type ChannelProfile = {
