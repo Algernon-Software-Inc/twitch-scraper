@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import { request as httpsRequest } from "node:https";
 import { HttpError } from "./route";
 import { extractContacts, type ContactSource } from "./contacts";
@@ -23,6 +24,7 @@ type ProfileUser = { id: string; login: string; display_name: string; descriptio
 type Social = { name?: string | null; title?: string | null; url?: string | null };
 type Panel = { title?: string | null; description?: string | null; linkURL?: string | null; imageURL?: string | null };
 type ChannelResponse = {
+  errors?: { message?: string }[];
   data?: {
     user?: {
       login?: string;
@@ -186,6 +188,30 @@ async function fetchChannelBatch(logins: string[]): Promise<ChannelResponse[]> {
   return body;
 }
 
+// A failed request is retried (smaller halves for a batch, a pause for a single login), and so are entries Twitch
+// answered with errors, so one bad request never leaves a whole batch without followers and contacts.
+async function fetchChannelBatchResilient(logins: string[], tries = 3): Promise<ChannelResponse[]> {
+  let entries: ChannelResponse[];
+  try {
+    entries = await fetchChannelBatch(logins);
+  } catch (error) {
+    if (tries <= 0) throw error;
+    if (logins.length > 1) {
+      const mid = Math.ceil(logins.length / 2);
+      const halves = await Promise.all([logins.slice(0, mid), logins.slice(mid)].map((half) => fetchChannelBatchResilient(half, tries - 1)));
+      return halves.flat();
+    }
+    await sleep(400 * (4 - tries));
+    return fetchChannelBatchResilient(logins, tries - 1);
+  }
+  if (tries <= 0) return entries;
+  const failed = logins.filter((_, i) => !entries[i]?.data?.user && entries[i]?.errors?.length);
+  if (!failed.length) return entries;
+  await sleep(400);
+  const retried = await fetchChannelBatchResilient(failed, tries - 1).catch(() => []);
+  return [...entries, ...retried];
+}
+
 async function channelExtras(logins: string[]): Promise<Map<string, Enrichment>> {
   const found = new Map<string, Enrichment>();
   const missing: string[] = [];
@@ -198,7 +224,7 @@ async function channelExtras(logins: string[]): Promise<Map<string, Enrichment>>
 
   const batches: string[][] = [];
   for (let i = 0; i < missing.length; i += BATCH_SIZE) batches.push(missing.slice(i, i + BATCH_SIZE));
-  const results = await Promise.allSettled(batches.map(fetchChannelBatch));
+  const results = await Promise.allSettled(batches.map((batch) => fetchChannelBatchResilient(batch)));
   for (const result of results) {
     if (result.status === "rejected") {
       console.error("Could not enrich a channel batch:", result.reason);
