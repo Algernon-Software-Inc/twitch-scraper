@@ -157,6 +157,9 @@ export const SPONSOR_BRANDS: readonly Brand[] = [
   brand("playdeltaforce", "Delta Force", word("(?:play)?delta[\\s_.-]?force"), ["other"]),
   brand("majestic", "Majestic RP", word("majestic[\\s_.-]?(?:rp|games)"), ["other"]),
   brand("russiaonline", "Россия Онлайн", word("(?:russia\\.online|россия[\\s_-]?онлайн)"), ["other"]),
+  // Yandex advertises through agency links; only the real service hosts count. `sba.yandex.ru` is the mandatory
+  // ad-registry redirector every erid link passes through, so it is not a sponsor.
+  brand("yandex", "Yandex", /(?:^|[^a-z0-9])(?<!sba\.)(?!sba\.yandex\.)(?:[a-z0-9-]+\.)?yandex\.(?:ru|com)(?:[^a-z0-9]|$)/, ["other"]),
 
   // Crowdfunding / subscriptions
   brand("boosty", "Boosty", word("boosty(?:\\.to)?"), ["crowdfunding"]),

@@ -42,3 +42,10 @@ test("matches russia.online and its Russian name", () => {
   expect(matchSponsors(["Россия Онлайн — масштабный проект"]).map((s) => s.id)).toEqual(["russiaonline"]);
   expect(matchSponsors(["russiaonline.example"]).map((s) => s.id)).toEqual([]);
 });
+
+test("matches Yandex services, not the ad-registry redirector", () => {
+  expect(matchSponsors(["https://education.yandex.ru/edu-portal/mathsday?utm_source=twitch"]).map((s) => s.id)).toEqual(["yandex"]);
+  expect(matchSponsors(["https://yandex.ru/plus"]).map((s) => s.id)).toEqual(["yandex"]);
+  expect(matchSponsors(["https://sba.yandex.ru/redirect?url=https%3A%2F%2Fgosuslugi.ru%2Fsnet%2Fx"]).map((s) => s.id)).toEqual([]);
+  expect(matchSponsors(["https://gosuslugi.ru/snet/67aad4d175b36e054ef49a2f?clckid=3"]).map((s) => s.id)).toEqual([]);
+});
