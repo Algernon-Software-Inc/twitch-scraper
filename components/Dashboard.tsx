@@ -15,6 +15,7 @@ import {
   sortStreams,
   type Filters,
   type OfflineDays,
+  type SortDir,
   type SortKey,
 } from "@/lib/dashboard";
 import { localOpenedIds, recordLocalOpen, removeLocalOpen } from "@/lib/localHistory";
@@ -32,7 +33,7 @@ import { canLoadMore, useStreams } from "./useStreams";
 
 export function Dashboard() {
   const [filters, setFilters] = useState<Filters>(DEFAULT_FILTERS);
-  const { game, min, max, minFollowers, maxFollowers, hideOpened, includeOffline, offlineDays, langs, sponsor, sort, dir } = filters;
+  const { game, min, max, minFollowers, maxFollowers, hideOpened, includeOffline, offlineDays, langs, sponsor, sorts } = filters;
   // The URL is only known in the browser, so the results stay blank until it has been read.
   const [ready, setReady] = useState(false);
   const fromUrl = useRef<Filters | null>(null);
@@ -171,9 +172,9 @@ export function Dashboard() {
   const view = useMemo(() => {
     const all = [...state.streams.values()];
     const { shown, counts, totals } = applyFilters(all, { min, max, minFollowers, maxFollowers, langs, sponsor }, hideOpened ? opened : undefined);
-    sortStreams(shown, sort, dir);
+    sortStreams(shown, sorts);
     return { total: all.length, shown, counts, totals, viewers: shown.reduce((sum, s) => sum + s.viewers, 0) };
-  }, [state.streams, min, max, minFollowers, maxFollowers, hideOpened, opened, langs, sponsor, sort, dir]);
+  }, [state.streams, min, max, minFollowers, maxFollowers, hideOpened, opened, langs, sponsor, sorts]);
 
   const sponsorFacets = useMemo(() => {
     const any = new Set<string>();
@@ -233,8 +234,17 @@ export function Dashboard() {
     if (includeOffline) setDayEdits((n) => n + 1);
   };
 
+  // Every click edits the sort list: a new column goes first in its default direction (so it visibly takes effect),
+  // clicking it again reverses it, then drops it (the last remaining sort is only ever reversed back).
   const sortBy = useCallback((key: SortKey) => {
-    setFilters((f) => (f.sort === key ? { ...f, dir: f.dir === "asc" ? "desc" : "asc" } : { ...f, sort: key, dir: DEFAULT_DIR[key] }));
+    setFilters((f) => {
+      const at = f.sorts.findIndex((s) => s.key === key);
+      if (at < 0) return { ...f, sorts: [{ key, dir: DEFAULT_DIR[key] }, ...f.sorts] };
+      const isDefault = f.sorts[at]!.dir === DEFAULT_DIR[key];
+      if (!isDefault && f.sorts.length > 1) return { ...f, sorts: f.sorts.filter((_, i) => i !== at) };
+      const flipped: SortDir = f.sorts[at]!.dir === "asc" ? "desc" : "asc";
+      return { ...f, sorts: f.sorts.map((s, i) => (i === at ? { ...s, dir: flipped } : s)) };
+    });
   }, []);
 
   const clearFilters = () => {
@@ -368,7 +378,7 @@ export function Dashboard() {
           </div>
           <Notice note={note} onAction={onNoticeAction} />
           {(skeleton || view.shown.length > 0) && (
-            <StreamTable rows={view.shown} now={state.now} sort={sort} dir={dir} loading={loading} stale={state.refreshing} opened={opened} showStatus={includeOffline} onOpen={markOpened} onUnmark={unmarkOpened} onSort={sortBy} />
+            <StreamTable rows={view.shown} now={state.now} sorts={sorts} loading={loading} stale={state.refreshing} opened={opened} onOpen={markOpened} onUnmark={unmarkOpened} onSort={sortBy} />
           )}
           {canLoadMore(state, game, langs) && (
             <div className="more-actions">

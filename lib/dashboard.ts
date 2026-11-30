@@ -6,10 +6,11 @@ import type { Category, Source, SponsorCategory, Stream } from "./types";
 export const OFFLINE_DAYS = [1, 3, 5, 7] as const;
 export type OfflineDays = (typeof OFFLINE_DAYS)[number];
 
-export type SortKey = "viewers" | "followers" | "live" | "name" | "language";
+export type SortKey = "viewers" | "followers" | "live" | "status" | "name" | "language" | "contacts" | "sponsors" | "title";
 export type SortDir = "asc" | "desc";
+export type SortSpec = { key: SortKey; dir: SortDir };
 
-export const DEFAULT_DIR: Record<SortKey, SortDir> = { viewers: "desc", followers: "desc", live: "desc", name: "asc", language: "asc" };
+export const DEFAULT_DIR: Record<SortKey, SortDir> = { viewers: "desc", followers: "desc", live: "desc", status: "desc", name: "asc", language: "asc", contacts: "desc", sponsors: "desc", title: "asc" };
 
 // Languages Twitch lets a broadcaster pick, for the language menu before any streamers have been loaded.
 export const TWITCH_LANGUAGES = ["en", "id", "ca", "da", "de", "es", "fr", "it", "hu", "nl", "no", "pl", "pt", "ro", "sk", "fi", "sv", "tl", "vi", "tr", "cs", "el", "bg", "ru", "uk", "ar", "ms", "hi", "th", "zh", "ja", "ko", "asl", "other"];
@@ -63,11 +64,10 @@ export type Filters = {
   langs: ReadonlySet<string>;
   // null | "any" | "category:casino" | "brand:winline"
   sponsor: string | null;
-  sort: SortKey;
-  dir: SortDir;
+  sorts: SortSpec[];
 };
 
-export const DEFAULT_FILTERS: Filters = { game: null, min: null, max: null, minFollowers: null, maxFollowers: null, hideOpened: false, includeOffline: false, offlineDays: 1, langs: new Set(), sponsor: null, sort: "viewers", dir: "desc" };
+export const DEFAULT_FILTERS: Filters = { game: null, min: null, max: null, minFollowers: null, maxFollowers: null, hideOpened: false, includeOffline: false, offlineDays: 1, langs: new Set(), sponsor: null, sorts: [{ key: "viewers", dir: "desc" }] };
 
 // `totals` counts every loaded streamer per language, so chips keep one order whatever the filters say.
 // `counts` is per language after the viewer and follower ranges but before the language choice,
@@ -107,11 +107,23 @@ const compare: Record<SortKey, (a: Stream, b: Stream) => number> = {
     const y = b.startedAt ?? "";
     return Number(x < y) - Number(x > y);
   },
+  // Live channels first when descending, offline first when ascending; later sorts order within each group.
+  status: (a, b) => Number(a.live !== false) - Number(b.live !== false),
+  contacts: (a, b) => a.contacts.length - b.contacts.length,
+  // Descending puts streamers with a sponsor first, ascending those with none.
+  sponsors: (a, b) => Number(a.sponsors.length > 0) - Number(b.sponsors.length > 0),
+  title: (a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: "base" }),
 };
 
-export function sortStreams(list: Stream[], key: SortKey, dir: SortDir): Stream[] {
-  const sign = dir === "asc" ? 1 : -1;
-  return list.sort((a, b) => sign * compare[key](a, b));
+// Earlier sorts win; a later one only orders rows the earlier ones tie on.
+export function sortStreams(list: Stream[], sorts: readonly SortSpec[]): Stream[] {
+  return list.sort((a, b) => {
+    for (const { key, dir } of sorts) {
+      const result = compare[key](a, b);
+      if (result) return dir === "asc" ? result : -result;
+    }
+    return 0;
+  });
 }
 
 export function formatDuration(ms: number): string {
@@ -130,9 +142,16 @@ export function parseFilters(search: string): Filters {
     return q.get(key) && Number.isInteger(n) && n >= 0 ? n : null;
   };
   const game = q.get("game") ?? "";
-  const sortParam = q.get("sort") ?? "";
-  const sort = Object.hasOwn(DEFAULT_DIR, sortParam) ? (sortParam as SortKey) : DEFAULT_FILTERS.sort;
   const dirParam = q.get("dir");
+  // `sort=name:asc,viewers:desc`; a bare key takes its default direction (or the legacy `dir` for the first one).
+  const parsed = (q.get("sort") ?? "").split(",").flatMap((part, i): SortSpec[] => {
+    const [key = "", given] = part.split(":");
+    if (!Object.hasOwn(DEFAULT_DIR, key)) return [];
+    const legacy = i === 0 && (dirParam === "asc" || dirParam === "desc") ? dirParam : undefined;
+    const dir = given === "asc" || given === "desc" ? given : (legacy ?? DEFAULT_DIR[key as SortKey]);
+    return [{ key: key as SortKey, dir }];
+  });
+  const sorts = parsed.filter((s, i) => parsed.findIndex((o) => o.key === s.key) === i);
   const sponsorParam = q.get("sponsor") ?? "";
   const sponsorCategory = sponsorParam.slice("category:".length) as SponsorCategory;
   const sponsor =
@@ -152,13 +171,12 @@ export function parseFilters(search: string): Filters {
     offlineDays: OFFLINE_DAYS.find((days) => String(days) === q.get("days")) ?? 1,
     langs: new Set((q.get("lang") ?? "").split(",").filter(Boolean)),
     sponsor,
-    sort,
-    dir: dirParam === "asc" || dirParam === "desc" ? dirParam : DEFAULT_DIR[sort],
+    sorts: sorts.length ? sorts : DEFAULT_FILTERS.sorts,
   };
 }
 
 // An empty string means "no query", which `history.replaceState` cannot express: callers fall back to the pathname.
-export function filtersToSearch({ game, min, max, minFollowers, maxFollowers, hideOpened, includeOffline, offlineDays, langs, sponsor, sort, dir }: Filters): string {
+export function filtersToSearch({ game, min, max, minFollowers, maxFollowers, hideOpened, includeOffline, offlineDays, langs, sponsor, sorts }: Filters): string {
   const q = new URLSearchParams();
   if (game) {
     q.set("game", game.id);
@@ -173,10 +191,8 @@ export function filtersToSearch({ game, min, max, minFollowers, maxFollowers, hi
   if (offlineDays !== 1) q.set("days", String(offlineDays));
   if (langs.size) q.set("lang", [...langs].join(","));
   if (sponsor) q.set("sponsor", sponsor);
-  if (sort !== DEFAULT_FILTERS.sort || dir !== DEFAULT_FILTERS.dir) {
-    q.set("sort", sort);
-    q.set("dir", dir);
-  }
+  const sortParam = sorts.map(({ key, dir }) => `${key}:${dir}`).join(",");
+  if (sortParam !== DEFAULT_FILTERS.sorts.map(({ key, dir }) => `${key}:${dir}`).join(",")) q.set("sort", sortParam);
   const search = q.toString();
   return search && `?${search}`;
 }

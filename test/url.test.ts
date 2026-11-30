@@ -13,8 +13,7 @@ test("a shared link restores the filters it was written from", () => {
     offlineDays: 5,
     langs: new Set(["en", "pt"]),
     sponsor: "category:casino",
-    sort: "name",
-    dir: "desc",
+    sorts: [{ key: "name", dir: "desc" }, { key: "viewers", dir: "desc" }],
   };
   expect(parseFilters(filtersToSearch(filters))).toEqual(filters);
 });
@@ -28,7 +27,8 @@ test("garbage in the address bar falls back to the defaults", () => {
 });
 
 test("a sort column brings its own direction unless the link says otherwise", () => {
-  expect(parseFilters("?sort=name").dir).toBe("asc");
-  expect(parseFilters("?sort=name&dir=desc").dir).toBe("desc");
+  expect(parseFilters("?sort=name").sorts).toEqual([{ key: "name", dir: "asc" }]);
+  expect(parseFilters("?sort=name&dir=desc").sorts).toEqual([{ key: "name", dir: "desc" }]);
+  expect(parseFilters("?sort=live:asc,name,live").sorts).toEqual([{ key: "live", dir: "asc" }, { key: "name", dir: "asc" }]);
   expect(parseFilters("?game=33214").game).toEqual({ id: "33214", name: "33214" });
 });

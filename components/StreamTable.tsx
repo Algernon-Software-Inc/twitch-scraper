@@ -1,5 +1,5 @@
 import { memo, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { formatDuration, formatNumber, languageName, type SortDir, type SortKey } from "@/lib/dashboard";
+import { formatDuration, formatNumber, type SortKey, type SortSpec } from "@/lib/dashboard";
 import type { Contact, ContactKind, Stream } from "@/lib/types";
 
 const telegramLabel = (url: string) => {
@@ -151,14 +151,12 @@ const Row = memo(function Row({
   stream: s,
   live,
   opened,
-  showStatus,
   onOpen,
   onUnmark,
 }: {
   stream: Stream;
   live: string;
   opened: boolean;
-  showStatus: boolean;
   onOpen: OpenHandler;
   onUnmark: (stream: Stream) => void;
 }) {
@@ -173,7 +171,6 @@ const Row = memo(function Row({
         >
           {s.name}
         </a>
-        {showStatus && <span className={`status-badge${s.live === false ? "" : " status-badge--live"}`}>{s.live === false ? "Offline" : "Live"}</span>}
         {opened && (
           <button type="button" className="opened-badge" title="Click to mark as not opened" onClick={() => onUnmark(s)}>
             Opened
@@ -183,10 +180,11 @@ const Row = memo(function Row({
       </td>
       <td className="num viewers">{formatNumber(s.viewers)}</td>
       <td className="num muted">{s.followers == null ? "—" : formatNumber(s.followers)}</td>
-      <td className="muted">{languageName(s.language)}</td>
       <ContactsCell stream={s} onOpen={onOpen} />
       <SponsorCell stream={s} />
-      <td className="num muted">{live}</td>
+      <td className="num muted">
+        <span className={`status-badge${s.live === false ? "" : " status-badge--live"}`}>{s.live === false ? "Offline" : "Live"}</span> {live}
+      </td>
       <td className="title" title={s.title}>
         {s.title}
       </td>
@@ -197,18 +195,16 @@ const Row = memo(function Row({
 type Props = {
   rows: readonly Stream[];
   now: number;
-  sort: SortKey;
-  dir: SortDir;
+  sorts: readonly SortSpec[];
   loading: boolean;
   stale: boolean;
   opened: ReadonlySet<string>;
-  showStatus: boolean;
   onOpen: OpenHandler;
   onUnmark: (stream: Stream) => void;
   onSort: (key: SortKey) => void;
 };
 
-export const StreamTable = memo(function StreamTable({ rows, now, sort, dir, loading, stale, opened, showStatus, onOpen, onUnmark, onSort }: Props) {
+export const StreamTable = memo(function StreamTable({ rows, now, sorts, loading, stale, opened, onOpen, onUnmark, onSort }: Props) {
   const skeleton = loading && rows.length === 0;
   const [nameWidth, setNameWidth] = useState<number | null>(null);
 
@@ -229,10 +225,20 @@ export const StreamTable = memo(function StreamTable({ rows, now, sort, dir, loa
   }, [rows, opened]);
 
   const tableStyle = nameWidth ? ({ "--name-w": `${nameWidth}px` } as CSSProperties) : undefined;
-  const ariaSort = (key: SortKey) => (key !== sort ? "none" : dir === "asc" ? "ascending" : "descending");
+  const dirOf = (key: SortKey) => sorts.find((s) => s.key === key)?.dir;
+  const rankOf = (key: SortKey) => (sorts.length > 1 ? sorts.findIndex((s) => s.key === key) + 1 || undefined : undefined);
+  const ariaSort = (...keys: SortKey[]) => {
+    const dir = keys.map(dirOf).find(Boolean);
+    return !dir ? "none" : dir === "asc" ? "ascending" : "descending";
+  };
+  const sortButton = (key: SortKey, label: string) => (
+    <button type="button" data-dir={dirOf(key)} data-rank={rankOf(key)} title="Click again to reverse, once more to remove" onClick={() => onSort(key)}>
+      {label}
+    </button>
+  );
   const header = (key: SortKey, label: string, className?: string) => (
-    <th scope="col" className={className} data-sort={key} aria-sort={ariaSort(key)} onClick={() => onSort(key)}>
-      <button type="button">{label}</button>
+    <th scope="col" className={className} data-sort={key} aria-sort={ariaSort(key)}>
+      {sortButton(key, label)}
     </th>
   );
 
@@ -243,7 +249,6 @@ export const StreamTable = memo(function StreamTable({ rows, now, sort, dir, loa
         <col className="c-name" />
         <col className="c-viewers" />
         <col className="c-followers" />
-        <col className="c-language" />
         <col className="c-contacts" />
         <col className="c-sponsors" />
         <col className="c-live" />
@@ -254,31 +259,26 @@ export const StreamTable = memo(function StreamTable({ rows, now, sort, dir, loa
           {header("name", "Streamer")}
           {header("viewers", "Viewers", "num")}
           {header("followers", "Followers", "num")}
-          {header("language", "Language")}
-          <th scope="col" className="c-contacts">
-            Contacts
+          {header("contacts", "Contacts", "c-contacts")}
+          {header("sponsors", "Sponsors", "c-sponsors")}
+          <th scope="col" className="num c-live-head" aria-sort={ariaSort("status", "live")}>
+            {sortButton("status", "Status")} {sortButton("live", "Time")}
           </th>
-          <th scope="col" className="c-sponsors">
-            Sponsors
-          </th>
-          {header("live", "Live for", "num")}
-          <th scope="col" className="c-title">
-            Title
-          </th>
+          {header("title", "Title", "c-title")}
         </tr>
       </thead>
       <tbody id="rows">
         {skeleton
           ? Array.from({ length: 8 }, (_, i) => (
               <tr key={i} className="skeleton">
-                {Array.from({ length: 8 }, (_, j) => (
+                {Array.from({ length: 7 }, (_, j) => (
                   <td key={j}>
                     <span className="ghost" />
                   </td>
                 ))}
               </tr>
             ))
-          : rows.map((s) => <Row key={s.id} stream={s} live={s.live === false ? `${formatDuration(now - Date.parse(s.startedAt ?? ""))} ago` : formatDuration(now - Date.parse(s.startedAt ?? ""))} opened={opened.has(s.id)} showStatus={showStatus} onOpen={onOpen} onUnmark={onUnmark} />)}
+          : rows.map((s) => <Row key={s.id} stream={s} live={s.live === false ? `${formatDuration(now - Date.parse(s.startedAt ?? ""))} ago` : formatDuration(now - Date.parse(s.startedAt ?? ""))} opened={opened.has(s.id)} onOpen={onOpen} onUnmark={onUnmark} />)}
       </tbody>
     </table>
   );

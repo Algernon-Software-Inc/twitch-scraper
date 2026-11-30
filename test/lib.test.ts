@@ -29,7 +29,20 @@ test("viewer range applies first; language counts ignore the language choice and
 
 test("descending 'live for' puts the earliest start first", () => {
   const list = [stream("new", 1, "en", "2026-01-01T12:00:00Z"), stream("old", 1, "en", "2026-01-01T08:00:00Z")];
-  expect(sortStreams(list, "live", "desc").map((s) => s.id)).toEqual(["old", "new"]);
+  expect(sortStreams(list, [{ key: "live", dir: "desc" }]).map((s) => s.id)).toEqual(["old", "new"]);
+});
+
+test("a later sort only orders rows the earlier one ties on", () => {
+  const list = [{ ...stream("a", 5), name: "b" }, { ...stream("b", 9), name: "z" }, { ...stream("c", 5), name: "a" }];
+  const sorted = sortStreams(list, [{ key: "viewers", dir: "desc" }, { key: "name", dir: "asc" }]);
+  expect(sorted.map((s) => s.id)).toEqual(["b", "c", "a"]);
+});
+
+test("the sponsors sort splits streamers with a sponsor from those with none", () => {
+  const sponsor = { name: "X", category: "casino" } as never;
+  const list = [{ ...stream("none", 1), sponsors: [], contacts: [] }, { ...stream("has", 1), sponsors: [sponsor], contacts: [] }];
+  expect(sortStreams([...list], [{ key: "sponsors", dir: "desc" }]).map((s) => s.id)).toEqual(["has", "none"]);
+  expect(sortStreams([...list], [{ key: "sponsors", dir: "asc" }]).map((s) => s.id)).toEqual(["none", "has"]);
 });
 
 test("missing language and start time render explicitly instead of NaN or null", () => {
