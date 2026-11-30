@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useReducer, useRef } from "react";
 import { api, errorMessage } from "@/lib/api";
-import { addStreams, languageName, serverFiltered, SIDECAR_LANGUAGES, tally } from "@/lib/dashboard";
+import { addStreams, serverFiltered, SIDECAR_LANGUAGES, tally, type OfflineDays } from "@/lib/dashboard";
 import type { Category, Source, Stream, StreamsPage } from "@/lib/types";
 
 export type Phase = "idle" | "loading" | "done" | "error";
@@ -20,7 +20,6 @@ export type StreamsState = {
   languages: readonly string[]; // every language the sidecar can select; empty in Helix mode
   loadedLanguages: ReadonlySet<string>; // language pages fetched by Load more, so repeats do not refetch
   perLanguageLimit: number; // first-page cap reported by the sidecar (100 for GraphQL)
-  offlineMore: boolean; // channel search has more pages that "Load more" can fetch
 };
 
 export const initialState: StreamsState = {
@@ -38,16 +37,15 @@ export const initialState: StreamsState = {
   languages: [],
   loadedLanguages: new Set(),
   perLanguageLimit: 30,
-  offlineMore: false,
 };
 
 type Action =
   | { type: "load-start"; gameId: string; refreshing: boolean }
   | { type: "page"; found: number; source: Source; complete: boolean; perLanguageLimit: number }
   | { type: "rows"; streams: ReadonlyMap<string, Stream>; now: number }
-  | { type: "load-done"; streams: ReadonlyMap<string, Stream>; facets: ReadonlyMap<string, number> | null; now: number; updatedAt: string; offlineMore: boolean }
-  | { type: "offline-more-start" }
-  | { type: "offline-more-done"; streams: ReadonlyMap<string, Stream>; offlineMore: boolean; now: number; updatedAt: string }
+  | { type: "load-done"; streams: ReadonlyMap<string, Stream>; facets: ReadonlyMap<string, number> | null; now: number; updatedAt: string }
+  | { type: "offline-reload-start" }
+  | { type: "offline-reload-done"; streams: ReadonlyMap<string, Stream>; now: number; updatedAt: string }
   | { type: "load-error"; error: string }
   | { type: "languages"; codes: readonly string[] }
   | { type: "more-start" }
@@ -66,7 +64,6 @@ export function reducer(state: StreamsState, action: Action): StreamsState {
         loadedLanguages: new Set(),
         loadedGame: action.gameId,
         refreshing: action.refreshing,
-        offlineMore: false,
         found: 0,
         phase: "loading",
         error: "",
@@ -82,17 +79,15 @@ export function reducer(state: StreamsState, action: Action): StreamsState {
         languageFacets: action.facets ?? state.languageFacets,
         now: action.now,
         updatedAt: action.updatedAt,
-        offlineMore: action.offlineMore,
         refreshing: false,
         phase: "done",
       };
-    case "offline-more-start":
+    case "offline-reload-start":
       return { ...state, refreshing: true, found: state.streams.size, phase: "loading", error: "" };
-    case "offline-more-done":
+    case "offline-reload-done":
       return {
         ...state,
         streams: action.streams,
-        offlineMore: action.offlineMore,
         now: action.now,
         updatedAt: action.updatedAt,
         refreshing: false,
@@ -143,19 +138,52 @@ export function canLoadMore(state: StreamsState, game: Category | null, langs: R
 }
 
 const MORE_LANGUAGES = 6;
-// Offline channels come from channel search, which has no category filter; this bounds how many pages one search walks per click.
-const OFFLINE_PAGES = 10;
+// Twitch returns at most 600 broadcasts per listing, so recent streamers are read from several listings that overlap little:
+// newest and most viewed of the last day, and for longer windows the same of the last week. They run side by side.
+const offlinePasses = (days: number) =>
+  (days > 1 ? ["day", "week"] : ["day"]).flatMap((period) => ["time", "views"].map((sort) => ({ period, sort })));
+// Pages arrive without followers and contacts; this many enrichment requests run at once while the next pages load.
+const ENRICH_PARALLEL = 3;
 const clock = () => new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
-type LoadTarget = { game: Category | null; langs: ReadonlySet<string>; includeOffline?: boolean };
+type LoadTarget = { game: Category | null; langs: ReadonlySet<string>; includeOffline?: boolean; offlineDays?: OfflineDays };
+
+// Fills followers, contacts and sponsors into `into` in parallel, so slow enrichment never holds up the next page.
+function enricher(signal: AbortSignal, into: Map<string, Stream>) {
+  const running = new Set<Promise<void>>();
+  let failure: unknown;
+  return {
+    async add(batch: readonly Stream[]) {
+      while (running.size >= ENRICH_PARALLEL) await Promise.race(running);
+      if (failure) throw failure;
+      if (!batch.length) return;
+      const job: Promise<void> = fetch("/api/enrich", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(batch), signal })
+        .then(async (res) => {
+          if (res.status === 401) window.location.assign("/login");
+          const body = (await res.json().catch(() => ({}))) as { streams?: Stream[]; error?: string };
+          if (!res.ok || !body.streams) throw new Error(body.error ?? `The request failed (HTTP ${res.status}).`);
+          for (const stream of body.streams) if (into.has(stream.id)) into.set(stream.id, stream);
+        })
+        .catch((error) => {
+          if (!signal.aborted) failure ??= error;
+        })
+        .finally(() => running.delete(job));
+      running.add(job);
+    },
+    async done() {
+      await Promise.all(running);
+      if (failure) throw failure;
+    },
+  };
+}
 
 // Owns the rows on screen. `load` and `loadMore` always read the latest props and state through
 // `live`, because they run from timers and observers that outlive the render that created them.
-export function useStreams(game: Category | null, langs: ReadonlySet<string>, includeOffline: boolean) {
+export function useStreams(game: Category | null, langs: ReadonlySet<string>, includeOffline: boolean, offlineDays: OfflineDays) {
   const [state, dispatch] = useReducer(reducer, initialState);
-  const live = useRef({ game, langs, includeOffline, state });
+  const live = useRef({ game, langs, includeOffline, offlineDays, state });
   useEffect(() => {
-    live.current = { game, langs, includeOffline, state };
+    live.current = { game, langs, includeOffline, offlineDays, state };
   });
   // Starting any request aborts the one in flight, so a late answer can never overwrite newer rows.
   const inflight = useRef<AbortController | null>(null);
@@ -176,34 +204,38 @@ export function useStreams(game: Category | null, langs: ReadonlySet<string>, in
     }
   }, []);
 
-  // Channel searches still to run, in order: the category name first, then wider ones. `cursor` resumes a search cut short by the page cap.
-  const offlineQueue = useRef<{ q: string; cursor: string }[]>([]);
+  // Twitch filters recent broadcasts by one language only; several chosen languages are filtered here instead.
+  const singleLanguage = (langs: ReadonlySet<string>) => (langs.size === 1 ? [...langs][0] : "");
 
-  // Runs the first queued search (up to OFFLINE_PAGES pages) into `into`, then drops it, or keeps it with its cursor if pages remain.
-  async function runOffline(game: Category, into: Map<string, Stream>, signal: AbortSignal, onPage: (found: number) => void) {
-    const step = offlineQueue.current[0];
-    if (!step) return;
-    let pages = 0;
-    do {
-      const page = await api<StreamsPage>(
-        `/api/streams?game_id=${game.id}&offline=1&q=${encodeURIComponent(step.q)}${step.cursor ? `&after=${encodeURIComponent(step.cursor)}` : ""}`,
-        signal,
-      );
-      if (signal.aborted) return;
-      // A channel that is live now keeps its live row.
-      for (const stream of page.streams) if (!into.has(stream.id)) into.set(stream.id, stream);
-      step.cursor = page.cursor ?? "";
-      onPage(into.size);
-    } while (step.cursor && ++pages < OFFLINE_PAGES);
-    if (!step.cursor) offlineQueue.current.shift();
+  // Reads the category's recent broadcasts into `into`, one listing per pass, until Twitch runs out of pages.
+  async function walkOffline(
+    game: Category,
+    lang: string,
+    days: number,
+    into: Map<string, Stream>,
+    signal: AbortSignal,
+    onPage: (found: number) => void,
+    pool: ReturnType<typeof enricher>,
+  ) {
+    await Promise.all(
+      offlinePasses(days).map(async ({ period, sort }) => {
+        let cursor = "";
+        do {
+          const page = await api<StreamsPage>(
+            `/api/streams?game_id=${game.id}&offline=1&fast=1&days=${days}&period=${period}&sort=${sort}${lang ? `&lang=${encodeURIComponent(lang)}` : ""}${cursor ? `&after=${encodeURIComponent(cursor)}` : ""}`,
+            signal,
+          );
+          if (signal.aborted) return;
+          // A channel that is live now keeps its live row; one with several broadcasts keeps the first seen.
+          const fresh = page.streams.filter((stream) => !into.has(stream.id));
+          for (const stream of fresh) into.set(stream.id, stream);
+          cursor = page.cursor ?? "";
+          onPage(into.size);
+          await pool.add(fresh);
+        } while (cursor);
+      }),
+    );
   }
-
-  // Search has no category filter, so a wider net is the category's own words and the chosen languages' names.
-  const offlineQueries = (game: Category, langs: ReadonlySet<string>) => {
-    const words = game.name.split(/[^\p{L}\p{N}]+/u).filter((word) => word.length >= 3);
-    const names = [...langs].map(languageName);
-    return [...new Set([game.name, ...words, ...names].map((q) => q.trim()).filter(Boolean))].map((q) => ({ q, cursor: "" }));
-  };
 
   // Walks every page of the category. Twitch can return a short page while more remain,
   // so only a missing cursor ends the walk.
@@ -219,6 +251,7 @@ export function useStreams(game: Category | null, langs: ReadonlySet<string>, in
 
       const next = new Map<string, Stream>();
       const lang = langs.size ? `&lang=${encodeURIComponent([...langs].join(","))}` : "";
+      const pool = enricher(signal, next);
       let source: Source = "helix";
       let after = "";
       let drawn = false;
@@ -231,10 +264,12 @@ export function useStreams(game: Category | null, langs: ReadonlySet<string>, in
 
       try {
         do {
-          const page = await api<StreamsPage>(`/api/streams?game_id=${game.id}${lang}${after ? `&after=${encodeURIComponent(after)}` : ""}`, signal);
+          const page = await api<StreamsPage>(`/api/streams?game_id=${game.id}&fast=1${lang}${after ? `&after=${encodeURIComponent(after)}` : ""}`, signal);
           if (signal.aborted) return;
           source = page.source ?? "helix";
           addStreams(next, page.streams);
+          // Only Helix pages come without followers and contacts; the sidecar sources already carry what they have.
+          if (!serverFiltered(source)) await pool.add(page.streams);
           after = page.cursor ?? "";
           dispatch({ type: "page", found: next.size, source, complete: page.complete ?? true, perLanguageLimit: page.perLanguageLimit ?? 30 });
           if (!refreshing) {
@@ -247,12 +282,20 @@ export function useStreams(game: Category | null, langs: ReadonlySet<string>, in
           }
         } while (after);
         // Offline channels only exist for Helix: the sidecar sources cannot list them.
-        offlineQueue.current = [];
         if ((target.includeOffline ?? live.current.includeOffline) && !serverFiltered(source)) {
-          offlineQueue.current = offlineQueries(game, langs);
-          await runOffline(game, next, signal, (found) => dispatch({ type: "page", found, source, complete: true, perLanguageLimit: 30 }));
+          await walkOffline(
+            game,
+            singleLanguage(langs),
+            target.offlineDays ?? live.current.offlineDays,
+            next,
+            signal,
+            (found) => dispatch({ type: "page", found, source, complete: true, perLanguageLimit: 30 }),
+            pool,
+          );
           if (signal.aborted) return;
         }
+        await pool.done();
+        if (signal.aborted) return;
         // The last page is about to replace the rows, so a pending redraw is moot.
         window.clearTimeout(timer);
         dispatch({
@@ -261,7 +304,6 @@ export function useStreams(game: Category | null, langs: ReadonlySet<string>, in
           facets: langs.size ? null : tally(next.values()),
           now: Date.now(),
           updatedAt: clock(),
-          offlineMore: offlineQueue.current.length > 0,
         });
         if (serverFiltered(source) && !state.languages.length) void loadLanguages();
       } catch (error) {
@@ -306,27 +348,28 @@ export function useStreams(game: Category | null, langs: ReadonlySet<string>, in
     }
   }, [loadLanguages]);
 
-  // The next batch of channel-search pages, merged into the rows on screen.
-  const loadMoreOffline = useCallback(async () => {
-    const { game, state } = live.current;
-    if (!game || !offlineQueue.current.length || state.phase === "loading") return;
+  // Lists the recent broadcasts again for the chosen language, keeping the live rows on screen.
+  const reloadOffline = useCallback(async () => {
+    const { game, langs, state } = live.current;
+    if (!game || state.phase === "loading") return;
     inflight.current?.abort();
     const { signal } = (inflight.current = new AbortController());
-    dispatch({ type: "offline-more-start" });
+    dispatch({ type: "offline-reload-start" });
     try {
       const next = new Map(state.streams);
-      await runOffline(game, next, signal, () => {});
+      for (const [id, stream] of next) if (stream.live === false) next.delete(id);
+      const pool = enricher(signal, next);
+      await walkOffline(game, singleLanguage(langs), live.current.offlineDays, next, signal, () => {}, pool);
+      await pool.done();
       if (signal.aborted) return;
-      dispatch({ type: "offline-more-done", streams: next, offlineMore: offlineQueue.current.length > 0, now: Date.now(), updatedAt: clock() });
+      dispatch({ type: "offline-reload-done", streams: next, now: Date.now(), updatedAt: clock() });
     } catch (error) {
       if (!signal.aborted) dispatch({ type: "more-error", error: errorMessage(error) });
     }
   }, []);
 
-  // Typing language chips changes the server query only for sources that filter there.
-  const reloadFiltered = useCallback(() => {
-    if (serverFiltered(live.current.state.source)) void load();
-  }, [load]);
+  // Twitch filters by language itself, so a language change loads that language's streamers (and its recent broadcasts) afresh.
+  const reloadFiltered = useCallback(() => void load(), [load]);
 
-  return { state, load, loadMore, loadMoreOffline, reloadFiltered };
+  return { state, load, loadMore, reloadFiltered, reloadOffline };
 }

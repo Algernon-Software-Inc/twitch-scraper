@@ -2,10 +2,17 @@
 import { matchesSponsorFilter, SPONSOR_CATEGORIES } from "./sponsors";
 import type { Category, Source, SponsorCategory, Stream } from "./types";
 
+// How far back "streamed recently" reaches, in days.
+export const OFFLINE_DAYS = [1, 3, 5, 7] as const;
+export type OfflineDays = (typeof OFFLINE_DAYS)[number];
+
 export type SortKey = "viewers" | "followers" | "live" | "name" | "language";
 export type SortDir = "asc" | "desc";
 
 export const DEFAULT_DIR: Record<SortKey, SortDir> = { viewers: "desc", followers: "desc", live: "desc", name: "asc", language: "asc" };
+
+// Languages Twitch lets a broadcaster pick, for the language menu before any streamers have been loaded.
+export const TWITCH_LANGUAGES = ["en", "id", "ca", "da", "de", "es", "fr", "it", "hu", "nl", "no", "pl", "pt", "ro", "sk", "fi", "sv", "tl", "vi", "tr", "cs", "el", "bg", "ru", "uk", "ar", "ms", "hi", "th", "zh", "ja", "ko", "asl", "other"];
 
 // Language pages the sidecar can select, assumed until /api/languages answers.
 export const SIDECAR_LANGUAGES = 34;
@@ -52,6 +59,7 @@ export type Filters = {
   maxFollowers: number | null;
   hideOpened: boolean;
   includeOffline: boolean;
+  offlineDays: OfflineDays;
   langs: ReadonlySet<string>;
   // null | "any" | "category:casino" | "brand:winline"
   sponsor: string | null;
@@ -59,7 +67,7 @@ export type Filters = {
   dir: SortDir;
 };
 
-export const DEFAULT_FILTERS: Filters = { game: null, min: null, max: null, minFollowers: null, maxFollowers: null, hideOpened: false, includeOffline: false, langs: new Set(), sponsor: null, sort: "viewers", dir: "desc" };
+export const DEFAULT_FILTERS: Filters = { game: null, min: null, max: null, minFollowers: null, maxFollowers: null, hideOpened: false, includeOffline: false, offlineDays: 1, langs: new Set(), sponsor: null, sort: "viewers", dir: "desc" };
 
 // `totals` counts every loaded streamer per language, so chips keep one order whatever the filters say.
 // `counts` is per language after the viewer and follower ranges but before the language choice,
@@ -141,6 +149,7 @@ export function parseFilters(search: string): Filters {
     maxFollowers: bound("fmax"),
     hideOpened: q.get("hide") === "1",
     includeOffline: q.get("offline") === "1",
+    offlineDays: OFFLINE_DAYS.find((days) => String(days) === q.get("days")) ?? 1,
     langs: new Set((q.get("lang") ?? "").split(",").filter(Boolean)),
     sponsor,
     sort,
@@ -149,7 +158,7 @@ export function parseFilters(search: string): Filters {
 }
 
 // An empty string means "no query", which `history.replaceState` cannot express: callers fall back to the pathname.
-export function filtersToSearch({ game, min, max, minFollowers, maxFollowers, hideOpened, includeOffline, langs, sponsor, sort, dir }: Filters): string {
+export function filtersToSearch({ game, min, max, minFollowers, maxFollowers, hideOpened, includeOffline, offlineDays, langs, sponsor, sort, dir }: Filters): string {
   const q = new URLSearchParams();
   if (game) {
     q.set("game", game.id);
@@ -161,6 +170,7 @@ export function filtersToSearch({ game, min, max, minFollowers, maxFollowers, hi
   if (maxFollowers !== null) q.set("fmax", String(maxFollowers));
   if (hideOpened) q.set("hide", "1");
   if (includeOffline) q.set("offline", "1");
+  if (offlineDays !== 1) q.set("days", String(offlineDays));
   if (langs.size) q.set("lang", [...langs].join(","));
   if (sponsor) q.set("sponsor", sponsor);
   if (sort !== DEFAULT_FILTERS.sort || dir !== DEFAULT_FILTERS.dir) {

@@ -89,3 +89,12 @@ export const record = (request: Request) =>
     );
     return Response.json({ ok: true });
   });
+
+export const remove = (request: Request) =>
+  respond(async () => {
+    const id = new URL(request.url).searchParams.get("id") ?? "";
+    if (!id || id.length > 64) throw new HttpError(400, "Expected the id of the streamer to unmark.");
+    const query = await connection();
+    await query("delete from opened_streamers where streamer_id = $1", [id]);
+    return Response.json({ ok: true });
+  });

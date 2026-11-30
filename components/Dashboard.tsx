@@ -6,15 +6,18 @@ import {
   DEFAULT_DIR,
   DEFAULT_FILTERS,
   filtersToSearch,
+  OFFLINE_DAYS,
   languageName,
   parseFilters,
   serverFiltered,
   SIDECAR_LANGUAGES,
+  TWITCH_LANGUAGES,
   sortStreams,
   type Filters,
+  type OfflineDays,
   type SortKey,
 } from "@/lib/dashboard";
-import { localOpenedIds, recordLocalOpen } from "@/lib/localHistory";
+import { localOpenedIds, recordLocalOpen, removeLocalOpen } from "@/lib/localHistory";
 import { SPONSOR_CATEGORIES } from "@/lib/sponsors";
 import type { Category, SponsorCategory, Stream } from "@/lib/types";
 import { CategoryPicker } from "./CategoryPicker";
@@ -29,13 +32,14 @@ import { canLoadMore, useStreams } from "./useStreams";
 
 export function Dashboard() {
   const [filters, setFilters] = useState<Filters>(DEFAULT_FILTERS);
-  const { game, min, max, minFollowers, maxFollowers, hideOpened, includeOffline, langs, sponsor, sort, dir } = filters;
+  const { game, min, max, minFollowers, maxFollowers, hideOpened, includeOffline, offlineDays, langs, sponsor, sort, dir } = filters;
   // The URL is only known in the browser, so the results stay blank until it has been read.
   const [ready, setReady] = useState(false);
   const fromUrl = useRef<Filters | null>(null);
   // Bumped to remount the viewer inputs when the numbers change from outside them.
   const [rangeKey, setRangeKey] = useState(0);
   const [langEdits, setLangEdits] = useState(0);
+  const [dayEdits, setDayEdits] = useState(0);
   // Streamers whose Twitch or Telegram link was clicked, as stored in the database.
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
   const browserOnly = useRef(false);
@@ -43,7 +47,8 @@ export function Dashboard() {
   openedRef.current = opened;
   const categoryInput = useRef<HTMLInputElement>(null);
   const controls = useRef<HTMLFormElement>(null);
-  const { state, load, loadMore, loadMoreOffline, reloadFiltered } = useStreams(game, langs, includeOffline);
+  const summaryBar = useRef<HTMLDivElement>(null);
+  const { state, load, loadMore, reloadFiltered, reloadOffline } = useStreams(game, langs, includeOffline, offlineDays);
 
   useEffect(() => {
     const parsed = parseFilters(window.location.search);
@@ -54,14 +59,20 @@ export function Dashboard() {
     void load(parsed);
   }, [load]);
 
-  // The table header sticks just under the filter panel, so it needs the panel's height.
+  // The summary sticks under the filter panel and the table header under both, so they need those heights.
   useEffect(() => {
     const panel = controls.current;
-    if (!panel) return;
-    const publish = () => document.documentElement.style.setProperty("--controls-h", `${panel.offsetHeight}px`);
+    const summary = summaryBar.current;
+    if (!panel || !summary) return;
+    const root = document.documentElement.style;
+    const publish = () => {
+      root.setProperty("--controls-h", `${panel.offsetHeight}px`);
+      root.setProperty("--summary-h", `${summary.offsetHeight}px`);
+    };
     publish();
     const observer = new ResizeObserver(publish);
     observer.observe(panel);
+    observer.observe(summary);
     return () => observer.disconnect();
   }, []);
 
@@ -110,6 +121,29 @@ export function Dashboard() {
       });
   }, []);
 
+  // The reverse of marking: forget the streamer. A failed save puts the mark back.
+  const unmarkOpened = useCallback((stream: Stream) => {
+    const restore = () => setOpened((prev) => new Set(prev).add(stream.id));
+    setOpened((prev) => {
+      const next = new Set(prev);
+      next.delete(stream.id);
+      return next;
+    });
+    if (browserOnly.current) return removeLocalOpen(stream.id);
+    fetch(`/api/opened?id=${encodeURIComponent(stream.id)}`, { method: "DELETE" })
+      .then((res) => {
+        if (res.status === 503) {
+          browserOnly.current = true;
+          return removeLocalOpen(stream.id);
+        }
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      })
+      .catch((error) => {
+        console.error("Could not unmark the streamer:", error);
+        restore();
+      });
+  }, []);
+
   const signOut = async () => {
     await fetch("/api/logout", { method: "POST" });
     window.location.assign("/login");
@@ -127,6 +161,12 @@ export function Dashboard() {
     const timer = window.setTimeout(reloadFiltered, 150);
     return () => window.clearTimeout(timer);
   }, [langEdits, reloadFiltered]);
+
+  useEffect(() => {
+    if (dayEdits === 0) return;
+    const timer = window.setTimeout(reloadOffline, 150);
+    return () => window.clearTimeout(timer);
+  }, [dayEdits, reloadOffline]);
 
   const view = useMemo(() => {
     const all = [...state.streams.values()];
@@ -188,6 +228,11 @@ export function Dashboard() {
     void load({ game, langs, includeOffline: checked });
   };
 
+  const changeOfflineDays = (days: OfflineDays) => {
+    setFilters((f) => ({ ...f, offlineDays: days }));
+    if (includeOffline) setDayEdits((n) => n + 1);
+  };
+
   const sortBy = useCallback((key: SortKey) => {
     setFilters((f) => (f.sort === key ? { ...f, dir: f.dir === "asc" ? "desc" : "asc" } : { ...f, sort: key, dir: DEFAULT_DIR[key] }));
   }, []);
@@ -195,7 +240,8 @@ export function Dashboard() {
   const clearFilters = () => {
     setFilters((f) => ({ ...f, min: null, max: null, minFollowers: null, maxFollowers: null, hideOpened: false, langs: new Set(), sponsor: null }));
     setRangeKey((key) => key + 1);
-    if (serverFiltered(state.source)) void load({ game, langs: new Set() });
+    // Language choices narrow what Twitch returns, so clearing them needs the full list again.
+    void load({ game, langs: new Set() });
   };
 
   const note = ready ? describeNotice(game, state, langs, view.total, view.shown.length) : null;
@@ -257,7 +303,7 @@ export function Dashboard() {
           />
           <LanguageMenu
             langs={langs}
-            languages={state.languages}
+            languages={state.languages.length ? state.languages : TWITCH_LANGUAGES}
             counts={view.counts}
             totals={state.languageFacets.size ? state.languageFacets : view.totals}
             source={state.source}
@@ -271,9 +317,24 @@ export function Dashboard() {
             onChange={(value) => setFilters((f) => ({ ...f, sponsor: value }))}
           />
           <div className="field f-hide">
+            <div className="inline-field">
             <label className="check">
-              <input type="checkbox" checked={includeOffline} onChange={(event) => toggleOffline(event.target.checked)} /> Include streamers who are offline now
+              <input type="checkbox" checked={includeOffline} onChange={(event) => toggleOffline(event.target.checked)} /> Include streamers who are offline now but streamed in the last
             </label>
+            <select
+              className="input input--inline"
+              aria-label="How far back offline streamers are included"
+              value={offlineDays}
+              disabled={!includeOffline}
+              onChange={(event) => changeOfflineDays(Number(event.target.value) as OfflineDays)}
+            >
+              {OFFLINE_DAYS.map((days) => (
+                <option key={days} value={days}>
+                  {days === 1 ? "24 hours" : `${days} days`}
+                </option>
+              ))}
+            </select>
+            </div>
             <label className="check">
               <input
                 type="checkbox"
@@ -293,24 +354,26 @@ export function Dashboard() {
             Streamers
           </h2>
 
-          <Summary
-            total={view.total}
-            shown={view.shown.length}
-            viewers={view.viewers}
-            updatedAt={state.updatedAt}
-            phase={state.phase}
-            found={state.found}
-            showRefresh={game !== null && note?.action !== "retry"}
-            onRefresh={load}
-          />
+          <div className="summary-bar" ref={summaryBar}>
+            <Summary
+              total={view.total}
+              shown={view.shown.length}
+              viewers={view.viewers}
+              updatedAt={state.updatedAt}
+              phase={state.phase}
+              found={state.found}
+              showRefresh={game !== null && note?.action !== "retry"}
+              onRefresh={load}
+            />
+          </div>
           <Notice note={note} onAction={onNoticeAction} />
           {(skeleton || view.shown.length > 0) && (
-            <StreamTable rows={view.shown} now={state.now} sort={sort} dir={dir} loading={loading} stale={state.refreshing} opened={opened} showStatus={includeOffline} onOpen={markOpened} onSort={sortBy} />
+            <StreamTable rows={view.shown} now={state.now} sort={sort} dir={dir} loading={loading} stale={state.refreshing} opened={opened} showStatus={includeOffline} onOpen={markOpened} onUnmark={unmarkOpened} onSort={sortBy} />
           )}
-          {(state.offlineMore || canLoadMore(state, game, langs)) && (
+          {canLoadMore(state, game, langs) && (
             <div className="more-actions">
-              <button type="button" className="btn" onClick={() => void (state.offlineMore ? loadMoreOffline() : loadMore())} disabled={loading} aria-busy={loading}>
-                {loading ? "Loading…" : state.offlineMore ? "Search for more offline streamers" : "Load more"}
+              <button type="button" className="btn" onClick={() => void loadMore()} disabled={loading} aria-busy={loading}>
+                {loading ? "Loading…" : "Load more"}
               </button>
             </div>
           )}

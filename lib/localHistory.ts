@@ -17,6 +17,12 @@ function read(): Record<string, Entry> {
 
 export const localOpenedIds = (): string[] => Object.keys(read());
 
+export function removeLocalOpen(id: string) {
+  const all = read();
+  delete all[id];
+  localStorage.setItem(KEY, JSON.stringify(all));
+}
+
 export function recordLocalOpen(stream: Stream, via: string) {
   const all = read();
   all[stream.id] = {

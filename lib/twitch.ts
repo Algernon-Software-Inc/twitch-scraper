@@ -1,3 +1,4 @@
+import { request as httpsRequest } from "node:https";
 import { HttpError } from "./route";
 import { extractContacts, type ContactSource } from "./contacts";
 import { matchSponsors } from "./sponsors";
@@ -49,6 +50,7 @@ let token = { value: "", expiresAt: 0 };
 async function refreshToken() {
   const res = await fetch("https://id.twitch.tv/oauth2/token", {
     method: "POST",
+    cache: "no-store",
     body: new URLSearchParams({
       client_id: requireEnv("TWITCH_CLIENT_ID"),
       client_secret: requireEnv("TWITCH_CLIENT_SECRET"),
@@ -73,8 +75,11 @@ async function helix<T>(path: string, params: Record<string, string | string[]>)
     else query.set(key, value);
   }
   for (let attempt = 0; ; attempt++) {
-    const res = await fetch(`https://api.twitch.tv/helix/${path}?${query}`, {
-      headers: { "Client-Id": requireEnv("TWITCH_CLIENT_ID"), Authorization: `Bearer ${token.value}` },
+    const url = `https://api.twitch.tv/helix/${path}?${query}`;
+    // Node's fetch/undici gets an empty `videos` page from Twitch; the https client does not.
+    const res = await httpsGet(url, {
+      "Client-Id": requireEnv("TWITCH_CLIENT_ID"),
+      Authorization: `Bearer ${token.value}`,
     });
     // A token can be revoked before it expires: renew it once, then give up.
     if (res.status === 401 && attempt === 0) {
@@ -82,13 +87,36 @@ async function helix<T>(path: string, params: Record<string, string | string[]>)
       continue;
     }
     if (res.status === 429) {
-      const reset = Number(res.headers.get("ratelimit-reset"));
+      const reset = Number(res.headers["ratelimit-reset"]);
       const seconds = reset ? Math.max(1, Math.ceil(reset - Date.now() / 1000)) : 60;
       throw new HttpError(429, `Twitch rate limit reached. Try again in ${seconds} seconds.`);
     }
-    if (!res.ok) throw new HttpError(502, `Twitch answered HTTP ${res.status}.`);
-    return (await res.json()) as Page<T>;
+    if (res.status < 200 || res.status >= 300) throw new HttpError(502, `Twitch answered HTTP ${res.status}.`);
+    return JSON.parse(res.body) as Page<T>;
   }
+}
+
+function httpsGet(
+  url: string,
+  headers: Record<string, string>,
+): Promise<{ status: number; headers: Record<string, string | string[] | undefined>; body: string }> {
+  const { promise, resolve, reject } = Promise.withResolvers<{
+    status: number;
+    headers: Record<string, string | string[] | undefined>;
+    body: string;
+  }>();
+  const request = httpsRequest(url, { method: "GET", headers }, (response) => {
+    let body = "";
+    response.setEncoding("utf8");
+    response.on("data", (chunk: string) => {
+      body += chunk;
+    });
+    response.on("end", () => resolve({ status: response.statusCode ?? 0, headers: response.headers, body }));
+  });
+  request.setTimeout(15_000, () => request.destroy(new Error("Twitch request timed out.")));
+  request.on("error", reject);
+  request.end();
+  return promise;
 }
 
 async function descriptionsFor(ids: string[]): Promise<Map<string, string>> {
@@ -143,6 +171,7 @@ function telegramFromContacts(contacts: readonly Contact[]): string | null {
 async function fetchChannelBatch(logins: string[]): Promise<ChannelResponse[]> {
   const res = await fetch(GQL_URL, {
     method: "POST",
+    cache: "no-store",
     headers: {
       "Client-ID": PUBLIC_WEB_CLIENT_ID,
       "Content-Type": "application/json",
@@ -227,6 +256,24 @@ type Listed = {
   live: boolean;
 };
 
+// The channel as listed, before followers and contacts: lets a page reach the screen while enrichment is still running.
+const basic = (items: Listed[]): Stream[] =>
+  items.map((s) => ({
+    id: s.id,
+    login: s.login,
+    name: s.name,
+    viewers: s.viewers,
+    language: s.language,
+    title: s.title,
+    startedAt: s.startedAt,
+    live: s.live,
+    telegram: null,
+    followers: null,
+    contacts: [],
+    sponsors: [],
+    tags: s.tags,
+  }));
+
 // Adds followers, contacts and sponsors to a page of channels, live or not.
 async function enrich(items: Listed[]): Promise<Stream[]> {
   let extras = new Map<string, Enrichment>();
@@ -272,38 +319,38 @@ async function enrich(items: Listed[]): Promise<Stream[]> {
   });
 }
 
-type HelixChannel = {
-  id: string;
-  broadcaster_login: string;
-  display_name: string;
-  broadcaster_language: string;
-  game_id: string;
-  is_live: boolean;
+type HelixVideo = {
+  user_id: string;
+  user_login: string;
+  user_name: string;
+  language: string;
   title: string;
-  tags?: string[];
+  created_at: string;
 };
 
-// Twitch cannot list offline channels by category. Channel search can include them (live_only=false),
-// but needs a text query, so search the category's name and keep the channels whose last category matches.
-async function offlineStreams(gameId: string, query: string, after: string | null): Promise<Response> {
-  const params: Record<string, string> = { query, first: "100", live_only: "false" };
+// Twitch cannot list offline channels, but it can list a category's recent broadcasts (optionally one language). One listing stops after 600 broadcasts, so the caller reads it sorted by time and by views.
+// Whoever broadcast in the last day and is not live now is offline and recent; the client drops the ones that are live.
+async function recentStreams(gameId: string, language: string, sort: string, period: string, days: number, fast: boolean, after: string | null): Promise<Response> {
+  // Twitch only knows "day" and "week"; the exact window is applied to each broadcast's start below.
+  const params: Record<string, string> = { game_id: gameId, type: "archive", period, sort, first: "100" };
+  if (language) params.language = language;
   if (after) params.after = after;
-  const page = await helix<HelixChannel>("search/channels", params);
-  const offline = page.data.filter((c) => c.game_id === gameId && !c.is_live);
-  const streams = await enrich(
-    offline.map((c) => ({
-      id: c.id,
-      login: c.broadcaster_login,
-      name: c.display_name,
+  const page = await helix<HelixVideo>("videos", params);
+  // A channel can have several broadcasts: the newest is listed first.
+  const newest = new Map<string, HelixVideo>();
+  const since = Date.now() - days * 86_400_000;
+  for (const video of page.data) if (!newest.has(video.user_id) && Date.parse(video.created_at) >= since) newest.set(video.user_id, video);
+  const listed: Listed[] = [...newest.values()].map((v) => ({
+      id: v.user_id,
+      login: v.user_login,
+      name: v.user_name,
       viewers: 0,
-      language: c.broadcaster_language || null,
-      title: c.title,
-      startedAt: null,
-      tags: c.tags,
+      language: v.language || null,
+      title: v.title,
+      startedAt: v.created_at,
       live: false,
-    })),
-  );
-  return Response.json({ streams, cursor: page.pagination?.cursor ?? null });
+  }));
+  return Response.json({ streams: fast ? basic(listed) : await enrich(listed), cursor: page.pagination?.cursor ?? null });
 }
 
 export async function streams(url: URL): Promise<Response> {
@@ -337,16 +384,28 @@ async function buildStreams(url: URL): Promise<Response> {
   const after = url.searchParams.get("after");
   if (!/^\d+$/.test(gameId)) throw new HttpError(400, "game_id must be a numeric Twitch category id.");
   if (after !== null && !/^[\w+/=-]{1,1000}$/.test(after)) throw new HttpError(400, "after is not a Twitch cursor.");
+  const fast = url.searchParams.get("fast") === "1";
   if (url.searchParams.get("offline") === "1") {
-    const query = (url.searchParams.get("q") ?? "").trim().slice(0, 100);
-    if (!query) throw new HttpError(400, "q must be the category name when offline=1.");
-    return offlineStreams(gameId, query, after);
+    const language = url.searchParams.get("lang") ?? "";
+    if (language && !/^[a-z]{2,8}$/.test(language)) throw new HttpError(400, "lang must be a Twitch language code.");
+    const sort = url.searchParams.get("sort") ?? "time";
+    if (sort !== "time" && sort !== "views") throw new HttpError(400, "sort must be time or views.");
+    const days = Number(url.searchParams.get("days") ?? "1");
+    if (![1, 3, 5, 7].includes(days)) throw new HttpError(400, "days must be 1, 3, 5 or 7.");
+    const period = url.searchParams.get("period") ?? "day";
+    if (period !== "day" && period !== "week") throw new HttpError(400, "period must be day or week.");
+    return recentStreams(gameId, language, sort, period, days, fast, after);
   }
-  const params: Record<string, string> = { game_id: gameId, first: "100" };
+  const params: Record<string, string | string[]> = { game_id: gameId, first: "100" };
   if (after) params.after = after;
+  // Twitch filters by language itself, so a language choice means fewer pages to walk. "unknown" has no Twitch code: it needs everything.
+  const languages = (url.searchParams.get("lang") ?? "").split(",").filter(Boolean);
+  if (languages.length > 100 || languages.some((code) => !/^[a-z]{2,3}(-[a-z]{2,4})?$/.test(code) && code !== "unknown")) {
+    throw new HttpError(400, "lang must be a comma-separated list of Twitch language codes.");
+  }
+  if (languages.length && !languages.includes("unknown")) params.language = languages;
   const page = await helix<HelixStream>("streams", params);
-  const streams = await enrich(
-    page.data.map((s) => ({
+  const listed: Listed[] = page.data.map((s) => ({
       id: s.user_id,
       login: s.user_login,
       name: s.user_name,
@@ -356,9 +415,36 @@ async function buildStreams(url: URL): Promise<Response> {
       startedAt: s.started_at,
       tags: s.tags,
       live: true,
-    })),
-  );
-  return Response.json({ streams, cursor: page.pagination?.cursor ?? null });
+  }));
+  return Response.json({ streams: fast ? basic(listed) : await enrich(listed), cursor: page.pagination?.cursor ?? null });
+}
+
+// Followers, contacts and sponsors for channels the client already has (the "fast" pages come without them).
+export async function enrichRequest(request: Request): Promise<Response> {
+  const body: unknown = await request.json().catch(() => null);
+  if (!Array.isArray(body) || body.length > 100) throw new HttpError(400, "Expected an array of at most 100 channels.");
+  const text = (value: unknown, max: number) => (typeof value === "string" && value.length <= max ? value : null);
+  const items: Listed[] = body.map((raw: Record<string, unknown>) => {
+    const id = text(raw?.id, 64);
+    const login = text(raw?.login, 64);
+    const name = text(raw?.name, 128);
+    const title = text(raw?.title, 500);
+    if (!id || !login || !name || title === null || typeof raw.viewers !== "number" || typeof raw.live !== "boolean") {
+      throw new HttpError(400, "Each channel needs id, login, name, title, viewers and live.");
+    }
+    return {
+      id,
+      login,
+      name,
+      title,
+      viewers: raw.viewers,
+      live: raw.live,
+      language: text(raw.language, 16),
+      startedAt: text(raw.startedAt, 40),
+      tags: Array.isArray(raw.tags) ? raw.tags.filter((tag): tag is string => typeof tag === "string").slice(0, 20) : undefined,
+    };
+  });
+  return Response.json({ streams: await enrich(items) });
 }
 
 export type ChannelProfile = {
