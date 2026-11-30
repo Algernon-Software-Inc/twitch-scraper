@@ -33,7 +33,7 @@ import { canLoadMore, useStreams } from "./useStreams";
 
 export function Dashboard() {
   const [filters, setFilters] = useState<Filters>(DEFAULT_FILTERS);
-  const { game, min, max, minFollowers, maxFollowers, hideOpened, includeOffline, offlineDays, langs, sponsor, sorts } = filters;
+  const { game, min, max, minFollowers, maxFollowers, hideOpened, includeOffline, offlineDays, langs, sponsors: sponsorFilter, sorts } = filters;
   // The URL is only known in the browser, so the results stay blank until it has been read.
   const [ready, setReady] = useState(false);
   const fromUrl = useRef<Filters | null>(null);
@@ -171,10 +171,10 @@ export function Dashboard() {
 
   const view = useMemo(() => {
     const all = [...state.streams.values()];
-    const { shown, counts, totals } = applyFilters(all, { min, max, minFollowers, maxFollowers, langs, sponsor }, hideOpened ? opened : undefined);
+    const { shown, counts, totals } = applyFilters(all, { min, max, minFollowers, maxFollowers, langs, sponsors: sponsorFilter }, hideOpened ? opened : undefined);
     sortStreams(shown, sorts);
     return { total: all.length, shown, counts, totals, viewers: shown.reduce((sum, s) => sum + s.viewers, 0) };
-  }, [state.streams, min, max, minFollowers, maxFollowers, hideOpened, opened, langs, sponsor, sorts]);
+  }, [state.streams, min, max, minFollowers, maxFollowers, hideOpened, opened, langs, sponsorFilter, sorts]);
 
   const sponsorFacets = useMemo(() => {
     const any = new Set<string>();
@@ -224,6 +224,15 @@ export function Dashboard() {
     setLangEdits((n) => n + 1);
   }, []);
 
+  const toggleSponsor = useCallback((token: string, checked: boolean) => {
+    setFilters((f) => {
+      const next = new Set(f.sponsors);
+      if (checked) next.add(token);
+      else next.delete(token);
+      return { ...f, sponsors: next };
+    });
+  }, []);
+
   const toggleOffline = (checked: boolean) => {
     setFilters((f) => ({ ...f, includeOffline: checked }));
     void load({ game, langs, includeOffline: checked });
@@ -248,7 +257,7 @@ export function Dashboard() {
   }, []);
 
   const clearFilters = () => {
-    setFilters((f) => ({ ...f, min: null, max: null, minFollowers: null, maxFollowers: null, hideOpened: false, langs: new Set(), sponsor: null }));
+    setFilters((f) => ({ ...f, min: null, max: null, minFollowers: null, maxFollowers: null, hideOpened: false, langs: new Set(), sponsors: new Set() }));
     setRangeKey((key) => key + 1);
     // Language choices narrow what Twitch returns, so clearing them needs the full list again.
     void load({ game, langs: new Set() });
@@ -320,11 +329,11 @@ export function Dashboard() {
             onToggle={toggleLanguage}
           />
           <SponsorFilter
-            value={sponsor}
+            selected={sponsorFilter}
             any={sponsorFacets.any}
             categories={sponsorFacets.categories}
             brands={sponsorFacets.brands}
-            onChange={(value) => setFilters((f) => ({ ...f, sponsor: value }))}
+            onToggle={toggleSponsor}
           />
           <div className="field f-hide">
             <div className="inline-field">

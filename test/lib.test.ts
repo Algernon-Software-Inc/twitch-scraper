@@ -21,7 +21,7 @@ test("a streamer seen on two pages is kept once, with the latest count", () => {
 
 test("viewer range applies first; language counts ignore the language choice and totals ignore the range", () => {
   const all = [stream("a", 500, "en"), stream("b", 120, "es"), stream("c", 80, "es"), stream("d", 10, "en")];
-  const { shown, counts, totals } = applyFilters(all, { min: 50, max: 400, minFollowers: null, maxFollowers: null, langs: new Set(["es"]), sponsor: null });
+  const { shown, counts, totals } = applyFilters(all, { min: 50, max: 400, minFollowers: null, maxFollowers: null, langs: new Set(["es"]), sponsors: new Set() });
   expect(shown.map((s) => s.id)).toEqual(["b", "c"]);
   expect(Object.fromEntries(counts)).toEqual({ es: 2 });
   expect(Object.fromEntries(totals)).toEqual({ en: 2, es: 2 });
@@ -52,7 +52,7 @@ test("missing language and start time render explicitly instead of NaN or null",
 
 test("streams without a language group under unknown", () => {
   const all = [{ ...stream("a", 10), language: null }];
-  const { shown, counts } = applyFilters(all, { min: null, max: null, minFollowers: null, maxFollowers: null, langs: new Set(["unknown"]), sponsor: null });
+  const { shown, counts } = applyFilters(all, { min: null, max: null, minFollowers: null, maxFollowers: null, langs: new Set(["unknown"]), sponsors: new Set() });
   expect(shown.map((s) => s.id)).toEqual(["a"]);
   expect(Object.fromEntries(counts)).toEqual({ unknown: 1 });
 });
@@ -63,18 +63,19 @@ test("sponsor filter matches a category, a brand, or any sponsor", () => {
     { ...stream("b", 10), sponsors: [{ id: "csgoroll", name: "CSGORoll", categories: ["cases", "roulette", "upgrader"] as SponsorCategory[] }] },
     stream("c", 10),
   ];
-  const run = (sponsor: string | null) =>
-    applyFilters(all, { min: null, max: null, minFollowers: null, maxFollowers: null, langs: new Set(), sponsor }).shown.map((s) => s.id);
-  expect(run(null)).toEqual(["a", "b", "c"]);
+  const run = (...tokens: string[]) =>
+    applyFilters(all, { min: null, max: null, minFollowers: null, maxFollowers: null, langs: new Set(), sponsors: new Set(tokens) }).shown.map((s) => s.id);
+  expect(run()).toEqual(["a", "b", "c"]);
   expect(run("any")).toEqual(["a", "b"]);
   expect(run("category:roulette")).toEqual(["b"]);
   expect(run("brand:winline")).toEqual(["a"]);
+  expect(run("brand:winline", "category:roulette")).toEqual(["a", "b"]);
 });
 
 test("follower bounds drop streamers outside them and those with an unknown count", () => {
   const all = [{ ...stream("a", 10), followers: 500 }, { ...stream("b", 10), followers: 5000 }, stream("c", 10)];
   const run = (minFollowers: number | null, maxFollowers: number | null) =>
-    applyFilters(all, { min: null, max: null, minFollowers, maxFollowers, langs: new Set(), sponsor: null }).shown.map((s) => s.id);
+    applyFilters(all, { min: null, max: null, minFollowers, maxFollowers, langs: new Set(), sponsors: new Set() }).shown.map((s) => s.id);
   expect(run(1000, null)).toEqual(["b"]);
   expect(run(null, 1000)).toEqual(["a"]);
   expect(run(null, null)).toEqual(["a", "b", "c"]);

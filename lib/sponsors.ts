@@ -201,16 +201,21 @@ export function mergeSponsors(...groups: readonly (readonly Sponsor[])[]): Spons
 }
 
 // `any`, `category:casino`, `brand:winline` — the values the dashboard filter and URL use.
-export function matchesSponsorFilter(sponsors: readonly Sponsor[], filter: string | null): boolean {
-  if (!filter) return true;
-  if (filter === "any") return sponsors.length > 0;
-  if (filter.startsWith("category:")) {
-    const category = filter.slice("category:".length) as SponsorCategory;
+function matchesSponsorToken(sponsors: readonly Sponsor[], token: string): boolean {
+  if (token === "any") return sponsors.length > 0;
+  if (token.startsWith("category:")) {
+    const category = token.slice("category:".length) as SponsorCategory;
     return sponsors.some((sponsor) => sponsor.categories.includes(category));
   }
-  if (filter.startsWith("brand:")) {
-    const id = filter.slice("brand:".length);
+  if (token.startsWith("brand:")) {
+    const id = token.slice("brand:".length);
     return sponsors.some((sponsor) => sponsor.id === id);
   }
   return true;
+}
+
+// Nothing selected means no filtering; otherwise a streamer matches if any selected token does.
+export function matchesSponsorFilter(sponsors: readonly Sponsor[], filter: ReadonlySet<string>): boolean {
+  if (!filter.size) return true;
+  return [...filter].some((token) => matchesSponsorToken(sponsors, token));
 }

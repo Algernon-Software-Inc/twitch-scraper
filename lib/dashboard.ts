@@ -62,19 +62,19 @@ export type Filters = {
   includeOffline: boolean;
   offlineDays: OfflineDays;
   langs: ReadonlySet<string>;
-  // null | "any" | "category:casino" | "brand:winline"
-  sponsor: string | null;
+  // Any of "any" | "category:casino" | "brand:winline"; a streamer matches if one applies.
+  sponsors: ReadonlySet<string>;
   sorts: SortSpec[];
 };
 
-export const DEFAULT_FILTERS: Filters = { game: null, min: null, max: null, minFollowers: null, maxFollowers: null, hideOpened: false, includeOffline: false, offlineDays: 1, langs: new Set(), sponsor: null, sorts: [{ key: "viewers", dir: "desc" }] };
+export const DEFAULT_FILTERS: Filters = { game: null, min: null, max: null, minFollowers: null, maxFollowers: null, hideOpened: false, includeOffline: false, offlineDays: 1, langs: new Set(), sponsors: new Set(), sorts: [{ key: "viewers", dir: "desc" }] };
 
 // `totals` counts every loaded streamer per language, so chips keep one order whatever the filters say.
 // `counts` is per language after the viewer and follower ranges but before the language choice,
 // so a chip shows how many streamers it would add.
 export function applyFilters(
   all: readonly Stream[],
-  { min, max, minFollowers, maxFollowers, langs, sponsor }: Pick<Filters, "min" | "max" | "minFollowers" | "maxFollowers" | "langs" | "sponsor">,
+  { min, max, minFollowers, maxFollowers, langs, sponsors }: Pick<Filters, "min" | "max" | "minFollowers" | "maxFollowers" | "langs" | "sponsors">,
   hidden?: ReadonlySet<string>,
 ) {
   // A streamer whose follower count is unknown cannot satisfy a follower bound.
@@ -86,7 +86,7 @@ export function applyFilters(
       (min == null || s.viewers >= min) &&
       (max == null || s.viewers <= max) &&
       followersOk(s) &&
-      matchesSponsorFilter(s.sponsors ?? [], sponsor) &&
+      matchesSponsorFilter(s.sponsors ?? [], sponsors) &&
       !hidden?.has(s.id),
   );
   return {
@@ -152,14 +152,16 @@ export function parseFilters(search: string): Filters {
     return [{ key: key as SortKey, dir }];
   });
   const sorts = parsed.filter((s, i) => parsed.findIndex((o) => o.key === s.key) === i);
-  const sponsorParam = q.get("sponsor") ?? "";
-  const sponsorCategory = sponsorParam.slice("category:".length) as SponsorCategory;
-  const sponsor =
-    sponsorParam === "any" ||
-    (sponsorParam.startsWith("category:") && SPONSOR_CATEGORIES.includes(sponsorCategory)) ||
-    /^brand:[a-z0-9.-]{1,60}$/.test(sponsorParam)
-      ? sponsorParam
-      : null;
+  const sponsors = new Set(
+    (q.get("sponsor") ?? "")
+      .split(",")
+      .filter(
+        (token) =>
+          token === "any" ||
+          (token.startsWith("category:") && SPONSOR_CATEGORIES.includes(token.slice("category:".length) as SponsorCategory)) ||
+          /^brand:[a-z0-9.-]{1,60}$/.test(token),
+      ),
+  );
   return {
     game: /^\d+$/.test(game) ? { id: game, name: q.get("name") || game } : null,
     min: bound("min"),
@@ -170,13 +172,13 @@ export function parseFilters(search: string): Filters {
     includeOffline: q.get("offline") === "1",
     offlineDays: OFFLINE_DAYS.find((days) => String(days) === q.get("days")) ?? 1,
     langs: new Set((q.get("lang") ?? "").split(",").filter(Boolean)),
-    sponsor,
+    sponsors,
     sorts: sorts.length ? sorts : DEFAULT_FILTERS.sorts,
   };
 }
 
 // An empty string means "no query", which `history.replaceState` cannot express: callers fall back to the pathname.
-export function filtersToSearch({ game, min, max, minFollowers, maxFollowers, hideOpened, includeOffline, offlineDays, langs, sponsor, sorts }: Filters): string {
+export function filtersToSearch({ game, min, max, minFollowers, maxFollowers, hideOpened, includeOffline, offlineDays, langs, sponsors, sorts }: Filters): string {
   const q = new URLSearchParams();
   if (game) {
     q.set("game", game.id);
@@ -190,7 +192,7 @@ export function filtersToSearch({ game, min, max, minFollowers, maxFollowers, hi
   if (includeOffline) q.set("offline", "1");
   if (offlineDays !== 1) q.set("days", String(offlineDays));
   if (langs.size) q.set("lang", [...langs].join(","));
-  if (sponsor) q.set("sponsor", sponsor);
+  if (sponsors.size) q.set("sponsor", [...sponsors].join(","));
   const sortParam = sorts.map(({ key, dir }) => `${key}:${dir}`).join(",");
   if (sortParam !== DEFAULT_FILTERS.sorts.map(({ key, dir }) => `${key}:${dir}`).join(",")) q.set("sort", sortParam);
   const search = q.toString();

@@ -91,12 +91,12 @@ main { display: grid; gap: var(--space-md); padding-block: var(--space-sm) var(-
 .popup .ghost { width: 70%; background: var(--color-rule); }
 
 /* Language menu: a details element, its panel floats over the page so the toolbar never changes height */
-.f-langs details { position: relative; }
-.f-langs summary { display: flex; align-items: center; justify-content: space-between; gap: var(--space-xs); cursor: pointer; list-style: none; white-space: nowrap; }
-.f-langs summary::-webkit-details-marker { display: none; }
-.f-langs summary > span:last-child { overflow: hidden; text-overflow: ellipsis; }
-.f-langs summary::after { content: ""; flex-shrink: 0; width: 6px; height: 6px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: translateY(-2px) rotate(45deg); }
-.f-langs details[open] summary::after { transform: translateY(2px) rotate(225deg); }
+.f-menu details, .f-langs details { position: relative; }
+.f-menu summary, .f-langs summary { display: flex; align-items: center; justify-content: space-between; gap: var(--space-xs); cursor: pointer; list-style: none; white-space: nowrap; }
+.f-menu summary::-webkit-details-marker, .f-langs summary::-webkit-details-marker { display: none; }
+.f-menu summary > span:last-child, .f-langs summary > span:last-child { overflow: hidden; text-overflow: ellipsis; }
+.f-menu summary::after, .f-langs summary::after { content: ""; flex-shrink: 0; width: 6px; height: 6px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: translateY(-2px) rotate(45deg); }
+.f-menu details[open] summary::after, .f-langs details[open] summary::after { transform: translateY(2px) rotate(225deg); }
 .langs__panel { position: absolute; top: calc(100% + var(--space-2xs)); right: 0; z-index: var(--z-dropdown); width: 36rem; max-height: 60vh; overflow-y: auto; padding: var(--space-md); border: var(--rule-hair) solid var(--color-rule-2); border-radius: var(--radius-pill); background: var(--color-paper-2); color: var(--color-ink); }
 
 /* Language chips */

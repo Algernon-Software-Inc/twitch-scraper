@@ -12,7 +12,7 @@ test("a shared link restores the filters it was written from", () => {
     includeOffline: true,
     offlineDays: 5,
     langs: new Set(["en", "pt"]),
-    sponsor: "category:casino",
+    sponsors: new Set(["category:casino", "brand:winline"]),
     sorts: [{ key: "name", dir: "desc" }, { key: "viewers", dir: "desc" }],
   };
   expect(parseFilters(filtersToSearch(filters))).toEqual(filters);
