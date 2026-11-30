@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
-import { initialState, reducer, type StreamsState } from "../components/useStreams";
+import { initialState, reducer, type AppliedLoad, type StreamsState } from "../components/useStreams";
 import type { Stream } from "../lib/types";
+
+const applied: AppliedLoad = { langs: new Set(), offline: false, days: 1 };
 
 const stream = (id: string, viewers: number, language = "en"): Stream => ({
   id,
@@ -15,7 +17,7 @@ const stream = (id: string, viewers: number, language = "en"): Stream => ({
 // A category that finished loading with one streamer, as the page would show it.
 const loaded = (): StreamsState =>
   reducer(
-    reducer(reducer(initialState, { type: "load-start", gameId: "1", refreshing: false }), {
+    reducer(reducer(initialState, { type: "load-start", gameId: "1", refreshing: false, applied }), {
       type: "load-done",
       streams: new Map([["a", stream("a", 100)]]),
       facets: new Map([["en", 1]]),
@@ -26,12 +28,12 @@ const loaded = (): StreamsState =>
   );
 
 test("refreshing the category on screen keeps its rows until the new load is whole", () => {
-  const refreshing = reducer(loaded(), { type: "load-start", gameId: "1", refreshing: true });
+  const refreshing = reducer(loaded(), { type: "load-start", gameId: "1", refreshing: true, applied });
   expect([...refreshing.streams.keys()]).toEqual(["a"]);
   expect(refreshing.updatedAt).toBe("10:00");
   expect(refreshing.phase).toBe("loading");
 
-  const switched = reducer(loaded(), { type: "load-start", gameId: "2", refreshing: false });
+  const switched = reducer(loaded(), { type: "load-start", gameId: "2", refreshing: false, applied });
   expect(switched.streams.size).toBe(0);
   expect(switched.updatedAt).toBe("");
   expect(switched.languageFacets.size).toBe(0);
