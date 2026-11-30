@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useReducer, useRef } from "react";
 import { api, errorMessage } from "@/lib/api";
-import { addStreams, ANY_CATEGORY, ANY_CATEGORY_PAGES, serverFiltered, SIDECAR_LANGUAGES, tally, type OfflineDays } from "@/lib/dashboard";
+import { addStreams, ANY_CATEGORY, ANY_CATEGORY_OFFLINE_PAGES, ANY_CATEGORY_PAGES, serverFiltered, SIDECAR_LANGUAGES, tally, type OfflineDays } from "@/lib/dashboard";
 import type { Category, Source, Stream, StreamsPage } from "@/lib/types";
 
 export type Phase = "idle" | "loading" | "done" | "error";
@@ -229,6 +229,39 @@ export function useStreams(game: Category | null, langs: ReadonlySet<string>, in
     );
   }
 
+  // Twitch cannot list recent broadcasts without a category, so "any category" reads the most-watched recent
+  // broadcasts of today's top categories instead: a couple of pages each, by views.
+  async function walkOfflineTopCategories(
+    lang: string,
+    days: number,
+    into: Map<string, Stream>,
+    signal: AbortSignal,
+    onPage: (found: number) => void,
+    pool: ReturnType<typeof enricher>,
+  ) {
+    const queue = [...(await api<Category[]>("/api/categories", signal))];
+    const period = days > 1 ? "week" : "day";
+    const worker = async () => {
+      for (let category = queue.shift(); category; category = queue.shift()) {
+        let cursor = "";
+        for (let pageNumber = 0; pageNumber < ANY_CATEGORY_OFFLINE_PAGES; pageNumber++) {
+          const page = await api<StreamsPage>(
+            `/api/streams?game_id=${category.id}&offline=1&fast=1&days=${days}&period=${period}&sort=views${lang ? `&lang=${encodeURIComponent(lang)}` : ""}${cursor ? `&after=${encodeURIComponent(cursor)}` : ""}`,
+            signal,
+          );
+          if (signal.aborted) return;
+          const fresh = page.streams.filter((stream) => !into.has(stream.id));
+          for (const stream of fresh) into.set(stream.id, stream);
+          cursor = page.cursor ?? "";
+          onPage(into.size);
+          await pool.add(fresh);
+          if (!cursor) break;
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: 4 }, worker));
+  }
+
   // Walks every page of the category. Twitch can return a short page while more remain,
   // so only a missing cursor ends the walk.
   const load = useCallback(
@@ -239,7 +272,7 @@ export function useStreams(game: Category | null, langs: ReadonlySet<string>, in
       const refreshing = state.loadedGame === game.id && state.streams.size > 0;
       inflight.current?.abort();
       const { signal } = (inflight.current = new AbortController());
-      const offline = (target.includeOffline ?? live.current.includeOffline) && game.id !== ANY_CATEGORY.id;
+      const offline = target.includeOffline ?? live.current.includeOffline;
       dispatch({ type: "load-start", gameId: game.id, refreshing, applied: { langs, offline, days: target.offlineDays ?? live.current.offlineDays } });
 
       const next = new Map<string, Stream>();
@@ -276,16 +309,11 @@ export function useStreams(game: Category | null, langs: ReadonlySet<string>, in
           }
         } while (after && !(game.id === ANY_CATEGORY.id && ++pages >= ANY_CATEGORY_PAGES));
         // Offline channels only exist for Helix: the sidecar sources cannot list them.
-        if ((target.includeOffline ?? live.current.includeOffline) && game.id !== ANY_CATEGORY.id && !serverFiltered(source)) {
-          await walkOffline(
-            game,
-            singleLanguage(langs),
-            target.offlineDays ?? live.current.offlineDays,
-            next,
-            signal,
-            (found) => dispatch({ type: "page", found, source, complete: true, perLanguageLimit: 30 }),
-            pool,
-          );
+        if (offline && !serverFiltered(source)) {
+          const days = target.offlineDays ?? live.current.offlineDays;
+          const onPage = (found: number) => dispatch({ type: "page", found, source, complete: true, perLanguageLimit: 30 });
+          if (game.id === ANY_CATEGORY.id) await walkOfflineTopCategories(singleLanguage(langs), days, next, signal, onPage, pool);
+          else await walkOffline(game, singleLanguage(langs), days, next, signal, onPage, pool);
           if (signal.aborted) return;
         }
         await pool.done();

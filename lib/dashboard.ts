@@ -10,6 +10,9 @@ export type OfflineDays = (typeof OFFLINE_DAYS)[number];
 export const ANY_CATEGORY: Category = { id: "0", name: "Any category" };
 export const ANY_CATEGORY_PAGES = 10;
 
+// Offline channels are read from the most-watched recent broadcasts of today's top categories: this many pages each.
+export const ANY_CATEGORY_OFFLINE_PAGES = 2;
+
 export const CONTACT_LABEL: Record<ContactKind, string> = {
   email: "Email",
   telegram: "TG",

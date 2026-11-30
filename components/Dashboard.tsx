@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ANY_CATEGORY,
   wantsOffline,
   streamContacts,
   type StatusToken,
@@ -299,8 +298,7 @@ export function Dashboard() {
 
   // Language and offline choices change what Twitch is asked for: until Refresh, the rows on screen may lack them.
   const applied = state.applied;
-  const wantsOfflineNow = includeOffline && game?.id !== ANY_CATEGORY.id;
-  const statusPending = applied !== null && wantsOfflineNow && (!applied.offline || offlineDays !== applied.days);
+  const statusPending = applied !== null && includeOffline && (!applied.offline || offlineDays !== applied.days);
   const langsPending =
     applied !== null &&
     (serverFiltered(state.source)
@@ -376,7 +374,6 @@ export function Dashboard() {
             live={statusCounts.live}
             offline={statusCounts.offline}
             offlineDays={offlineDays}
-            offlineDisabled={game?.id === ANY_CATEGORY.id}
             onToggle={toggleStatus}
             onDays={changeOfflineDays}
             pending={statusPending}
