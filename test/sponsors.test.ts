@@ -31,6 +31,14 @@ test("does not match unrelated words", () => {
   expect(matchSponsors(["winner line", "betboomer", "notwinline"])).toEqual([]);
 });
 
+test("matches GGSel from a panel title, a tag, a command and its domain", () => {
+  expect(matchSponsors(["GGSEL — промокод SALE"])).toEqual([{ id: "ggsel", name: "GGSel", categories: ["other"] }]);
+  expect(matchSponsors(["!ggsel"]).map((s) => s.id)).toEqual(["ggsel"]);
+  expect(matchSponsors(["ggsel"]).map((s) => s.id)).toEqual(["ggsel"]);
+  expect(matchSponsors(["https://ggsel.net/catalog?erid=1"]).map((s) => s.id)).toEqual(["ggsel"]);
+  expect(matchSponsors(["ggselect"])).toEqual([]);
+});
+
 test("matches buster's panel sponsors, not the shortener", () => {
   expect(matchSponsors(["https://lis-skins.short.gy/TW-BUSTER"]).map((s) => s.id)).toEqual(["lisskins"]);
   expect(matchSponsors(["https://www.playdeltaforce.com/en/"]).map((s) => s.id)).toEqual(["playdeltaforce"]);

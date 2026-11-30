@@ -153,6 +153,9 @@ export const SPONSOR_BRANDS: readonly Brand[] = [
   brand("tradeit", "Tradeit.gg", word("tradeit\\.gg"), ["skins"]),
   brand("lisskins", "Lis-Skins", word("lis[\\s_.-]?skins"), ["skins"]),
 
+  // Game key / account marketplaces
+  brand("ggsel", "GGSel", word("ggsel"), ["other"]),
+
   // Game / server advertising
   brand("playdeltaforce", "Delta Force", word("(?:play)?delta[\\s_.-]?force"), ["other"]),
   brand("majestic", "Majestic RP", word("majestic[\\s_.-]?(?:rp|games)"), ["other"]),

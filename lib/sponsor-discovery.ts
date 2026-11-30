@@ -148,7 +148,7 @@ const TEXT_SIGNALS: readonly [SponsorCategory, RegExp][] = [
 
 const URL_RE = /https?:\/\/[^\s<>"')\]]+/gi;
 const BARE_DOMAIN_RE =
-  /(?:^|[\s(])((?:[a-z0-9-]+\.)+(?:ru|com|net|org|io|gg|bet|casino|live|tv|me|cc|co|app|site|store|shop|xyz|top|club|win))(?:\/[^\s)]*)?/gi;
+  /(?:^|[\s(])((?:[a-z0-9-]+\.)+(?:ru|com|net|org|io|gg|bet|casino|live|tv|me|cc|co|app|site|store|shop|xyz|top|club|win))(?![a-z0-9-])(?:\/[^\s)]*)?/gi;
 
 function toUrl(raw: string): URL | null {
   const value = raw.trim().replace(/[).,;:!?'"\]]+$/g, "");

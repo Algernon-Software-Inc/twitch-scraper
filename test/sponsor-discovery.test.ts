@@ -50,3 +50,15 @@ test("merging keeps the curated entry and drops a duplicate discovered brand", (
 test("does not report a shortener subdomain as a sponsor", () => {
   expect(discoverSponsors([{ text: "https://lis-skins.short.gy/TW-BUSTER" }])).toEqual([]);
 });
+
+test("does not split a donation rank and username into a bare domain", () => {
+  expect(
+    discoverSponsors([{ text: "109.девушка смита(лоракс) - 162,75 рублей\n75.bettysqqq - 433,71 рублей" }]),
+  ).toEqual([]);
+});
+
+test("still finds a bare domain followed by punctuation", () => {
+  expect(discoverSponsors([{ text: "Крути рулетку: ruletka.gg," }])).toEqual([
+    { id: "ruletka.gg", name: "Ruletka", categories: ["roulette"], discovered: true },
+  ]);
+});

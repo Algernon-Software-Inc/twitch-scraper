@@ -308,6 +308,8 @@ export function Dashboard() {
   const skeleton = loading && view.shown.length === 0;
   const invalidRange = min !== null && max !== null && min > max;
   const invalidFollowers = minFollowers !== null && maxFollowers !== null && minFollowers > maxFollowers;
+  const hasFilters =
+    min !== null || max !== null || minFollowers !== null || maxFollowers !== null || hideOpened || langs.size > 0 || sponsorFilter.size > 0 || status.size > 0 || contactFilter.size > 0;
   const moreVisible = game !== null && serverFiltered(state.source) && state.streams.size > 0 && state.phase !== "error";
   const totalLanguages = state.languages.length || SIDECAR_LANGUAGES;
   const moreStatus = loading
@@ -384,6 +386,9 @@ export function Dashboard() {
               <input type="checkbox" checked={hideOpened} onChange={(event) => setFilters((f) => ({ ...f, hideOpened: event.target.checked }))} /> Hide opened
             </label>
           </div>
+          <button type="button" className="btn f-clear" onClick={clearFilters} disabled={!hasFilters}>
+            Clear all
+          </button>
           <p className="help h-viewers" id="viewers-help" aria-live="polite" data-error={invalidRange || invalidFollowers ? "" : undefined}>
             {invalidRange || invalidFollowers ? "Min is above max, so nothing can match. Lower min or raise max." : ""}
           </p>
