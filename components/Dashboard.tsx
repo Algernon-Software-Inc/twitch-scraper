@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ANY_CATEGORY,
+  wantsOffline,
   streamContacts,
   type StatusToken,
   applyFilters,
@@ -44,8 +45,6 @@ export function Dashboard() {
   const fromUrl = useRef<Filters | null>(null);
   // Bumped to remount the viewer inputs when the numbers change from outside them.
   const [rangeKey, setRangeKey] = useState(0);
-  const [langEdits, setLangEdits] = useState(0);
-  const [dayEdits, setDayEdits] = useState(0);
   // Streamers whose Twitch or Telegram link was clicked, as stored in the database.
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
   const browserOnly = useRef(false);
@@ -55,7 +54,7 @@ export function Dashboard() {
   const controls = useRef<HTMLFormElement>(null);
   const summaryBar = useRef<HTMLDivElement>(null);
   const header = useRef<HTMLElement>(null);
-  const { state, load, loadMore, reloadFiltered, reloadOffline } = useStreams(game, langs, includeOffline, offlineDays);
+  const { state, load, loadMore } = useStreams(game, langs, includeOffline, offlineDays);
 
   useEffect(() => {
     const parsed = parseFilters(window.location.search);
@@ -166,19 +165,6 @@ export function Dashboard() {
     window.history.replaceState(null, "", filtersToSearch(filters) || window.location.pathname);
   }, [ready, filters]);
 
-  // Wait for a pause in chip clicks before asking the server for another language mix.
-  useEffect(() => {
-    if (langEdits === 0) return;
-    const timer = window.setTimeout(reloadFiltered, 150);
-    return () => window.clearTimeout(timer);
-  }, [langEdits, reloadFiltered]);
-
-  useEffect(() => {
-    if (dayEdits === 0) return;
-    const timer = window.setTimeout(reloadOffline, 150);
-    return () => window.clearTimeout(timer);
-  }, [dayEdits, reloadOffline]);
-
   const view = useMemo(() => {
     const all = [...state.streams.values()];
     const { shown, counts, totals } = applyFilters(all, { min, max, minFollowers, maxFollowers, langs, sponsors: sponsorFilter, status, contacts: contactFilter }, hideOpened ? opened : undefined);
@@ -250,7 +236,6 @@ export function Dashboard() {
       else next.delete(code);
       return { ...f, langs: next };
     });
-    setLangEdits((n) => n + 1);
   }, []);
 
   const toggleSponsor = useCallback((token: string, checked: boolean) => {
@@ -271,27 +256,16 @@ export function Dashboard() {
     });
   }, []);
 
-  const toggleOffline = (checked: boolean) => {
-    setFilters((f) => ({ ...f, includeOffline: checked }));
-    void load({ game, langs, includeOffline: checked });
-  };
-
-  // Offline rows only exist when they were requested, so the Offline choice also loads (or drops) them.
+  // Offline rows only exist once loaded: nothing chosen or Offline chosen wants them, "Live" alone does not.
+  // The change only marks the page as needing a refresh; Refresh applies it.
   const toggleStatus = (token: StatusToken, checked: boolean) => {
-    setFilters((f) => {
-      const next = new Set(f.status);
-      if (checked) next.add(token);
-      else next.delete(token);
-      return { ...f, status: next };
-    });
-    if (token === "offline") toggleOffline(checked);
+    const next = new Set(status);
+    if (checked) next.add(token);
+    else next.delete(token);
+    setFilters((f) => ({ ...f, status: next, includeOffline: wantsOffline(next) }));
   };
 
-
-  const changeOfflineDays = (days: OfflineDays) => {
-    setFilters((f) => ({ ...f, offlineDays: days }));
-    if (includeOffline) setDayEdits((n) => n + 1);
-  };
+  const changeOfflineDays = (days: OfflineDays) => setFilters((f) => ({ ...f, offlineDays: days }));
 
   // Every click edits the sort list: a new column goes first in its default direction (so it visibly takes effect),
   // clicking it again reverses it, then drops it (the last remaining sort is only ever reversed back).
@@ -307,10 +281,10 @@ export function Dashboard() {
   }, []);
 
   const clearFilters = () => {
-    setFilters((f) => ({ ...f, min: null, max: null, minFollowers: null, maxFollowers: null, hideOpened: false, includeOffline: false, langs: new Set(), sponsors: new Set(), status: new Set(), contacts: new Set() }));
+    setFilters((f) => ({ ...f, min: null, max: null, minFollowers: null, maxFollowers: null, hideOpened: false, includeOffline: true, langs: new Set(), sponsors: new Set(), status: new Set(), contacts: new Set() }));
     setRangeKey((key) => key + 1);
     // Language choices narrow what Twitch returns, so clearing them needs the full list again.
-    void load({ game, langs: new Set(), includeOffline: false });
+    void load({ game, langs: new Set(), includeOffline: true });
   };
 
   const note = ready ? describeNotice(game, state, langs, view.total, view.shown.length) : null;
@@ -322,6 +296,17 @@ export function Dashboard() {
   };
 
   const loading = state.phase === "loading";
+
+  // Language and offline choices change what Twitch is asked for: until Refresh, the rows on screen may lack them.
+  const applied = state.applied;
+  const wantsOfflineNow = includeOffline && game?.id !== ANY_CATEGORY.id;
+  const statusPending = applied !== null && wantsOfflineNow && (!applied.offline || offlineDays !== applied.days);
+  const langsPending =
+    applied !== null &&
+    (serverFiltered(state.source)
+      ? langs.size !== applied.langs.size || [...langs].some((code) => !applied.langs.has(code))
+      : applied.langs.size > 0 && [...langs].some((code) => !applied.langs.has(code)));
+  const needsRefresh = statusPending || langsPending;
   const skeleton = loading && view.shown.length === 0;
   const invalidRange = min !== null && max !== null && min > max;
   const invalidFollowers = minFollowers !== null && maxFollowers !== null && minFollowers > maxFollowers;
@@ -377,6 +362,7 @@ export function Dashboard() {
             totals={state.languageFacets.size ? state.languageFacets : view.totals}
             source={state.source}
             onToggle={toggleLanguage}
+            pending={langsPending}
           />
           <SponsorFilter
             selected={sponsorFilter}
@@ -393,6 +379,7 @@ export function Dashboard() {
             offlineDisabled={game?.id === ANY_CATEGORY.id}
             onToggle={toggleStatus}
             onDays={changeOfflineDays}
+            pending={statusPending}
           />
           <ContactFilter selected={contactFilter} any={contactFacets.any} none={contactFacets.none} kinds={contactFacets.kinds} onToggle={toggleContact} />
           <div className="field f-hide">
@@ -419,6 +406,7 @@ export function Dashboard() {
               phase={state.phase}
               found={state.found}
               showRefresh={game !== null && note?.action !== "retry"}
+              pending={needsRefresh}
               onRefresh={load}
             />
           </div>

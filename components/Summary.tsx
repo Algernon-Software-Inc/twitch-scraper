@@ -8,12 +8,13 @@ type Props = {
   updatedAt: string;
   phase: Phase;
   found: number;
+  pending: boolean;
   showRefresh: boolean;
   onRefresh: () => void;
 };
 
 // The three readings above the table, the load status and the refresh button.
-export function Summary({ total, shown, viewers, updatedAt, phase, found, showRefresh, onRefresh }: Props) {
+export function Summary({ total, shown, viewers, updatedAt, phase, found, pending, showRefresh, onRefresh }: Props) {
   const loading = phase === "loading";
   return (
     <div className="summary">
@@ -42,14 +43,22 @@ export function Summary({ total, shown, viewers, updatedAt, phase, found, showRe
       )}
       <div className="actions">
         <p className="status" id="status" role="status">
-          <span id="status-text">{loading ? "Loading streamers…" : phase === "done" ? `Loaded ${formatNumber(total)} streamers.` : ""}</span>
+          <span id="status-text">
+            {loading ? "Loading streamers…" : pending ? "Filters changed: refresh to apply them." : phase === "done" ? `Loaded ${formatNumber(total)} streamers.` : ""}
+          </span>
           <span id="progress" aria-hidden="true">
             {loading && found ? ` ${formatNumber(found)} found so far` : ""}
           </span>
         </p>
         {showRefresh && (
-          <button className="btn" id="refresh" type="button" aria-busy={loading} onClick={() => !loading && onRefresh()}>
-            {loading ? "Loading…" : "Refresh"}
+          <button
+            className={`btn${pending && !loading ? " btn--primary" : ""}`}
+            id="refresh"
+            type="button"
+            aria-busy={loading}
+            onClick={() => !loading && onRefresh()}
+          >
+            {loading ? "Loading…" : pending ? "Refresh to apply" : "Refresh"}
           </button>
         )}
       </div>

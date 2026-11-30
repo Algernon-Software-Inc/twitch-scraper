@@ -177,6 +177,8 @@ main { display: grid; gap: var(--space-md); padding-block: var(--space-sm) var(-
 .reading .of { font-size: var(--text-sm); letter-spacing: 0; color: var(--color-muted); }
 .actions { display: flex; align-items: center; gap: var(--space-md); margin-left: auto; }
 .status { margin: 0; font-size: var(--text-sm); color: var(--color-muted); }
+.status:has(+ .btn--primary) { color: var(--color-warning, #d9a400); }
+.controls .field[data-pending] > label::after, .controls .field[data-pending] > .label::after { content: " \25CF"; color: var(--color-warning, #d9a400); }
 
 .notice { display: grid; justify-items: start; gap: var(--space-sm); padding-block: var(--space-2xl); border-top: var(--rule-hair) solid var(--color-rule); }
 .notice__head { font-size: var(--text-lg); font-weight: 500; }
@@ -190,13 +192,9 @@ main { display: grid; gap: var(--space-md); padding-block: var(--space-sm) var(-
 .more-sentinel p { margin: 0; }
 .ledger { width: 100%; margin-top: var(--space-md); table-layout: fixed; border-collapse: separate; border-spacing: 0; }
 .ledger .c-name { width: var(--name-w, 16rem); }
-.ledger .c-viewers { width: 8rem; }
-.ledger .c-followers { width: 8rem; }
-.ledger .c-contacts { width: 15rem; }
-.ledger .c-sponsors { width: 10rem; }
-.ledger .c-status { width: 6rem; }
-.ledger .c-time { width: 8rem; white-space: nowrap; }
-.ledger .c-title { width: 10rem; }
+/* Streamer (its widest name) and Title (the right-hand edge) are fixed; the columns between them share what is left equally. */
+.ledger .c-time { white-space: nowrap; }
+.ledger .c-title { width: 14rem; }
 .ledger th, .ledger td { padding: var(--space-xs) var(--space-md); border-bottom: var(--rule-hair) solid var(--color-rule); overflow: hidden; text-align: left; text-overflow: ellipsis; white-space: nowrap; }
 .ledger th:first-child, .ledger td:first-child { padding-left: 0; }
 .ledger th:last-child, .ledger td:last-child { padding-right: 0; }

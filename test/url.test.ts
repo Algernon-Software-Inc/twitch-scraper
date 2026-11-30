@@ -30,6 +30,8 @@ test("status and contacts filters survive the link, and unknown values are dropp
   expect(parseFilters("?status=weird&contacts=kind:nope,x").status.size).toBe(0);
   expect(parseFilters("?status=weird&contacts=kind:nope,x").contacts.size).toBe(0);
   expect(parseFilters("?status=offline").includeOffline).toBe(true);
+  expect(parseFilters("?status=live").includeOffline).toBe(false);
+  expect(parseFilters("?game=1").includeOffline).toBe(true);
 });
 
 test("garbage in the address bar falls back to the defaults", () => {
@@ -41,4 +43,11 @@ test("a sort column brings its own direction unless the link says otherwise", ()
   expect(parseFilters("?sort=name&dir=desc").sorts).toEqual([{ key: "name", dir: "desc" }]);
   expect(parseFilters("?sort=live:asc,name,live").sorts).toEqual([{ key: "live", dir: "asc" }, { key: "name", dir: "asc" }]);
   expect(parseFilters("?game=33214").game).toEqual({ id: "33214", name: "33214" });
+});
+
+test("the offline look-back defaults to 7 days and only a different choice reaches the link", () => {
+  expect(parseFilters("?game=1").offlineDays).toBe(7);
+  expect(filtersToSearch({ ...DEFAULT_FILTERS, offlineDays: 7 })).toBe("");
+  expect(filtersToSearch({ ...DEFAULT_FILTERS, offlineDays: 3 })).toBe("?days=3");
+  expect(parseFilters("?days=3").offlineDays).toBe(3);
 });

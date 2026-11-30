@@ -29,6 +29,9 @@ export const CONTACT_LABEL: Record<ContactKind, string> = {
 
 export type StatusToken = "live" | "offline";
 
+// Offline channels are only listed when asked for: nothing chosen means both kinds, so only "live" alone skips them.
+export const wantsOffline = (status: ReadonlySet<StatusToken>) => status.size === 0 || status.has("offline");
+
 // What the Contacts column shows: the parsed contacts, or the bare Telegram link older rows carry.
 export function streamContacts(stream: Stream): Contact[] {
   if (stream.contacts?.length) return stream.contacts;
@@ -110,7 +113,7 @@ export type Filters = {
   sorts: SortSpec[];
 };
 
-export const DEFAULT_FILTERS: Filters = { game: null, min: null, max: null, minFollowers: null, maxFollowers: null, hideOpened: false, includeOffline: false, offlineDays: 1, langs: new Set(), sponsors: new Set(), status: new Set(), contacts: new Set(), sorts: [{ key: "viewers", dir: "desc" }] };
+export const DEFAULT_FILTERS: Filters = { game: null, min: null, max: null, minFollowers: null, maxFollowers: null, hideOpened: false, includeOffline: true, offlineDays: 7, langs: new Set(), sponsors: new Set(), status: new Set(), contacts: new Set(), sorts: [{ key: "viewers", dir: "desc" }] };
 
 // `totals` counts every loaded streamer per language, so chips keep one order whatever the filters say.
 // `counts` is per language after the viewer and follower ranges but before the language choice,
@@ -222,8 +225,8 @@ export function parseFilters(search: string): Filters {
     minFollowers: bound("fmin"),
     maxFollowers: bound("fmax"),
     hideOpened: q.get("hide") === "1",
-    includeOffline: q.get("offline") === "1" || status.has("offline"),
-    offlineDays: OFFLINE_DAYS.find((days) => String(days) === q.get("days")) ?? 1,
+    includeOffline: wantsOffline(status),
+    offlineDays: OFFLINE_DAYS.find((days) => String(days) === q.get("days")) ?? 7,
     langs: new Set((q.get("lang") ?? "").split(",").filter(Boolean)),
     sponsors,
     status,
@@ -233,7 +236,7 @@ export function parseFilters(search: string): Filters {
 }
 
 // An empty string means "no query", which `history.replaceState` cannot express: callers fall back to the pathname.
-export function filtersToSearch({ game, min, max, minFollowers, maxFollowers, hideOpened, includeOffline, offlineDays, langs, sponsors, status, contacts, sorts }: Filters): string {
+export function filtersToSearch({ game, min, max, minFollowers, maxFollowers, hideOpened, offlineDays, langs, sponsors, status, contacts, sorts }: Filters): string {
   const q = new URLSearchParams();
   if (game) {
     q.set("game", game.id);
@@ -244,8 +247,7 @@ export function filtersToSearch({ game, min, max, minFollowers, maxFollowers, hi
   if (minFollowers !== null) q.set("fmin", String(minFollowers));
   if (maxFollowers !== null) q.set("fmax", String(maxFollowers));
   if (hideOpened) q.set("hide", "1");
-  if (includeOffline) q.set("offline", "1");
-  if (offlineDays !== 1) q.set("days", String(offlineDays));
+  if (offlineDays !== 7) q.set("days", String(offlineDays));
   if (langs.size) q.set("lang", [...langs].join(","));
   if (sponsors.size) q.set("sponsor", [...sponsors].join(","));
   if (status.size) q.set("status", [...status].join(","));

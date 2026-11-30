@@ -11,10 +11,12 @@ type Props = {
   totals: ReadonlyMap<string, number>;
   source: Source;
   onToggle: (code: string, checked: boolean) => void;
+  // A choice the loaded rows do not reflect yet: the field is marked until the page is refreshed.
+  pending: boolean;
 };
 
 // The language filter: a details menu whose panel floats over the page, so the toolbar never changes height.
-export function LanguageMenu({ langs, languages, counts, totals, source, onToggle }: Props) {
+export function LanguageMenu({ langs, languages, counts, totals, source, onToggle, pending }: Props) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDetailsElement>(null);
   // Per browser, like the opened-streamers fallback; read after mount so the server and first client render agree.
@@ -69,7 +71,7 @@ export function LanguageMenu({ langs, languages, counts, totals, source, onToggl
   const summary = picked.length === 0 ? "Any" : picked.length <= 2 ? picked.join(", ") : `${picked.length} languages`;
 
   return (
-    <div className="field f-langs">
+    <div className="field f-langs" data-pending={pending ? "" : undefined}>
       <span className="label" aria-hidden="true">
         Language
       </span>

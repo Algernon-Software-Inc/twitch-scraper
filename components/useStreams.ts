@@ -5,6 +5,9 @@ import type { Category, Source, Stream, StreamsPage } from "@/lib/types";
 
 export type Phase = "idle" | "loading" | "done" | "error";
 
+// What the last full load asked Twitch for, so the page can tell when a changed filter needs a refresh.
+export type AppliedLoad = { langs: ReadonlySet<string>; offline: boolean; days: OfflineDays };
+
 export type StreamsState = {
   streams: ReadonlyMap<string, Stream>; // streamer id -> stream, the rows on screen
   now: number; // when `streams` last changed, so "live for" stays consistent with the rows
@@ -20,6 +23,7 @@ export type StreamsState = {
   languages: readonly string[]; // every language the sidecar can select; empty in Helix mode
   loadedLanguages: ReadonlySet<string>; // language pages fetched by Load more, so repeats do not refetch
   perLanguageLimit: number; // first-page cap reported by the sidecar (100 for GraphQL)
+  applied: AppliedLoad | null;
 };
 
 export const initialState: StreamsState = {
@@ -37,15 +41,14 @@ export const initialState: StreamsState = {
   languages: [],
   loadedLanguages: new Set(),
   perLanguageLimit: 30,
+  applied: null,
 };
 
 type Action =
-  | { type: "load-start"; gameId: string; refreshing: boolean }
+  | { type: "load-start"; gameId: string; refreshing: boolean; applied: AppliedLoad }
   | { type: "page"; found: number; source: Source; complete: boolean; perLanguageLimit: number }
   | { type: "rows"; streams: ReadonlyMap<string, Stream>; now: number }
   | { type: "load-done"; streams: ReadonlyMap<string, Stream>; facets: ReadonlyMap<string, number> | null; now: number; updatedAt: string }
-  | { type: "offline-reload-start" }
-  | { type: "offline-reload-done"; streams: ReadonlyMap<string, Stream>; now: number; updatedAt: string }
   | { type: "load-error"; error: string }
   | { type: "languages"; codes: readonly string[] }
   | { type: "more-start" }
@@ -63,6 +66,7 @@ export function reducer(state: StreamsState, action: Action): StreamsState {
         languageFacets: state.loadedGame === action.gameId ? state.languageFacets : new Map(),
         loadedLanguages: new Set(),
         loadedGame: action.gameId,
+        applied: action.applied,
         refreshing: action.refreshing,
         found: 0,
         phase: "loading",
@@ -80,18 +84,6 @@ export function reducer(state: StreamsState, action: Action): StreamsState {
         now: action.now,
         updatedAt: action.updatedAt,
         refreshing: false,
-        phase: "done",
-      };
-    case "offline-reload-start":
-      return { ...state, refreshing: true, found: state.streams.size, phase: "loading", error: "" };
-    case "offline-reload-done":
-      return {
-        ...state,
-        streams: action.streams,
-        now: action.now,
-        updatedAt: action.updatedAt,
-        refreshing: false,
-        found: action.streams.size,
         phase: "done",
       };
     case "load-error":
@@ -247,7 +239,8 @@ export function useStreams(game: Category | null, langs: ReadonlySet<string>, in
       const refreshing = state.loadedGame === game.id && state.streams.size > 0;
       inflight.current?.abort();
       const { signal } = (inflight.current = new AbortController());
-      dispatch({ type: "load-start", gameId: game.id, refreshing });
+      const offline = (target.includeOffline ?? live.current.includeOffline) && game.id !== ANY_CATEGORY.id;
+      dispatch({ type: "load-start", gameId: game.id, refreshing, applied: { langs, offline, days: target.offlineDays ?? live.current.offlineDays } });
 
       const next = new Map<string, Stream>();
       const lang = langs.size ? `&lang=${encodeURIComponent([...langs].join(","))}` : "";
@@ -349,28 +342,6 @@ export function useStreams(game: Category | null, langs: ReadonlySet<string>, in
     }
   }, [loadLanguages]);
 
-  // Lists the recent broadcasts again for the chosen language, keeping the live rows on screen.
-  const reloadOffline = useCallback(async () => {
-    const { game, langs, state } = live.current;
-    if (!game || game.id === ANY_CATEGORY.id || state.phase === "loading") return;
-    inflight.current?.abort();
-    const { signal } = (inflight.current = new AbortController());
-    dispatch({ type: "offline-reload-start" });
-    try {
-      const next = new Map(state.streams);
-      for (const [id, stream] of next) if (stream.live === false) next.delete(id);
-      const pool = enricher(signal, next);
-      await walkOffline(game, singleLanguage(langs), live.current.offlineDays, next, signal, () => {}, pool);
-      await pool.done();
-      if (signal.aborted) return;
-      dispatch({ type: "offline-reload-done", streams: next, now: Date.now(), updatedAt: clock() });
-    } catch (error) {
-      if (!signal.aborted) dispatch({ type: "more-error", error: errorMessage(error) });
-    }
-  }, []);
 
-  // Twitch filters by language itself, so a language change loads that language's streamers (and its recent broadcasts) afresh.
-  const reloadFiltered = useCallback(() => void load(), [load]);
-
-  return { state, load, loadMore, reloadFiltered, reloadOffline };
+  return { state, load, loadMore };
 }
