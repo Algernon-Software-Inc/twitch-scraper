@@ -429,9 +429,11 @@ async function buildStreams(url: URL): Promise<Response> {
   const gameId = url.searchParams.get("game_id") ?? "";
   const after = url.searchParams.get("after");
   if (!/^\d+$/.test(gameId)) throw new HttpError(400, "game_id must be a numeric Twitch category id.");
+  const anyCategory = gameId === "0";
   if (after !== null && !/^[\w+/=-]{1,1000}$/.test(after)) throw new HttpError(400, "after is not a Twitch cursor.");
   const fast = url.searchParams.get("fast") === "1";
   if (url.searchParams.get("offline") === "1") {
+    if (anyCategory) throw new HttpError(400, "Offline streamers need a specific category.");
     const language = url.searchParams.get("lang") ?? "";
     if (language && !/^[a-z]{2,8}$/.test(language)) throw new HttpError(400, "lang must be a Twitch language code.");
     const sort = url.searchParams.get("sort") ?? "time";
@@ -442,7 +444,8 @@ async function buildStreams(url: URL): Promise<Response> {
     if (period !== "day" && period !== "week") throw new HttpError(400, "period must be day or week.");
     return recentStreams(gameId, language, sort, period, days, fast, after);
   }
-  const params: Record<string, string | string[]> = { game_id: gameId, first: "100" };
+  const params: Record<string, string | string[]> = { first: "100" };
+  if (!anyCategory) params.game_id = gameId;
   if (after) params.after = after;
   // Twitch filters by language itself, so a language choice means fewer pages to walk. "unknown" has no Twitch code: it needs everything.
   const languages = (url.searchParams.get("lang") ?? "").split(",").filter(Boolean);

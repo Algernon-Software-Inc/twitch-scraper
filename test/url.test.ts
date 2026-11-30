@@ -13,6 +13,8 @@ test("a shared link restores the filters it was written from", () => {
     offlineDays: 5,
     langs: new Set(["en", "pt"]),
     sponsors: new Set(["category:casino", "brand:winline"]),
+    status: new Set(["offline"]),
+    contacts: new Set(["any", "kind:telegram"]),
     sorts: [{ key: "name", dir: "desc" }, { key: "viewers", dir: "desc" }],
   };
   expect(parseFilters(filtersToSearch(filters))).toEqual(filters);
@@ -20,6 +22,14 @@ test("a shared link restores the filters it was written from", () => {
 
 test("untouched filters leave the address bar bare", () => {
   expect(filtersToSearch(DEFAULT_FILTERS)).toBe("");
+});
+
+test("status and contacts filters survive the link, and unknown values are dropped", () => {
+  expect(parseFilters("?status=live&contacts=none,kind:email").status).toEqual(new Set(["live"]));
+  expect(parseFilters("?status=live&contacts=none,kind:email").contacts).toEqual(new Set(["none", "kind:email"]));
+  expect(parseFilters("?status=weird&contacts=kind:nope,x").status.size).toBe(0);
+  expect(parseFilters("?status=weird&contacts=kind:nope,x").contacts.size).toBe(0);
+  expect(parseFilters("?status=offline").includeOffline).toBe(true);
 });
 
 test("garbage in the address bar falls back to the defaults", () => {

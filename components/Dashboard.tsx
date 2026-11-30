@@ -2,11 +2,13 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  ANY_CATEGORY,
+  streamContacts,
+  type StatusToken,
   applyFilters,
   DEFAULT_DIR,
   DEFAULT_FILTERS,
   filtersToSearch,
-  OFFLINE_DAYS,
   languageName,
   parseFilters,
   serverFiltered,
@@ -18,22 +20,25 @@ import {
   type SortDir,
   type SortKey,
 } from "@/lib/dashboard";
+import type { ContactKind } from "@/lib/types";
 import { localOpenedIds, recordLocalOpen, removeLocalOpen } from "@/lib/localHistory";
 import { SPONSOR_CATEGORIES } from "@/lib/sponsors";
 import type { Category, SponsorCategory, Stream } from "@/lib/types";
 import { CategoryPicker } from "./CategoryPicker";
+import { ContactFilter } from "./ContactFilter";
 import { LanguageMenu } from "./LanguageMenu";
 import { MoreSentinel } from "./MoreSentinel";
 import { Notice, describeNotice, type NoticeAction } from "./Notice";
 import { RangeFields } from "./RangeFields";
 import { SponsorFilter } from "./SponsorFilter";
+import { StatusMenu } from "./StatusMenu";
 import { StreamTable } from "./StreamTable";
 import { Summary } from "./Summary";
 import { canLoadMore, useStreams } from "./useStreams";
 
 export function Dashboard() {
   const [filters, setFilters] = useState<Filters>(DEFAULT_FILTERS);
-  const { game, min, max, minFollowers, maxFollowers, hideOpened, includeOffline, offlineDays, langs, sponsors: sponsorFilter, sorts } = filters;
+  const { game, min, max, minFollowers, maxFollowers, hideOpened, includeOffline, offlineDays, langs, sponsors: sponsorFilter, status, contacts: contactFilter, sorts } = filters;
   // The URL is only known in the browser, so the results stay blank until it has been read.
   const [ready, setReady] = useState(false);
   const fromUrl = useRef<Filters | null>(null);
@@ -49,6 +54,7 @@ export function Dashboard() {
   const categoryInput = useRef<HTMLInputElement>(null);
   const controls = useRef<HTMLFormElement>(null);
   const summaryBar = useRef<HTMLDivElement>(null);
+  const header = useRef<HTMLElement>(null);
   const { state, load, loadMore, reloadFiltered, reloadOffline } = useStreams(game, langs, includeOffline, offlineDays);
 
   useEffect(() => {
@@ -60,18 +66,22 @@ export function Dashboard() {
     void load(parsed);
   }, [load]);
 
-  // The summary sticks under the filter panel and the table header under both, so they need those heights.
+  // Everything above the table sticks in a stack: header, filter panel, summary, then the table header under all three,
+  // so each needs the heights of those above it.
   useEffect(() => {
+    const bar = header.current;
     const panel = controls.current;
     const summary = summaryBar.current;
-    if (!panel || !summary) return;
+    if (!bar || !panel || !summary) return;
     const root = document.documentElement.style;
     const publish = () => {
+      root.setProperty("--bar-h", `${bar.offsetHeight}px`);
       root.setProperty("--controls-h", `${panel.offsetHeight}px`);
       root.setProperty("--summary-h", `${summary.offsetHeight}px`);
     };
     publish();
     const observer = new ResizeObserver(publish);
+    observer.observe(bar);
     observer.observe(panel);
     observer.observe(summary);
     return () => observer.disconnect();
@@ -171,10 +181,10 @@ export function Dashboard() {
 
   const view = useMemo(() => {
     const all = [...state.streams.values()];
-    const { shown, counts, totals } = applyFilters(all, { min, max, minFollowers, maxFollowers, langs, sponsors: sponsorFilter }, hideOpened ? opened : undefined);
+    const { shown, counts, totals } = applyFilters(all, { min, max, minFollowers, maxFollowers, langs, sponsors: sponsorFilter, status, contacts: contactFilter }, hideOpened ? opened : undefined);
     sortStreams(shown, sorts);
     return { total: all.length, shown, counts, totals, viewers: shown.reduce((sum, s) => sum + s.viewers, 0) };
-  }, [state.streams, min, max, minFollowers, maxFollowers, hideOpened, opened, langs, sponsorFilter, sorts]);
+  }, [state.streams, min, max, minFollowers, maxFollowers, hideOpened, opened, langs, sponsorFilter, status, contactFilter, sorts]);
 
   const sponsorFacets = useMemo(() => {
     const any = new Set<string>();
@@ -201,6 +211,25 @@ export function Dashboard() {
         .map(({ id, name, streams }) => ({ id, name, count: streams.size }))
         .sort((a, b) => a.name.localeCompare(b.name)),
     };
+  }, [state.streams]);
+
+  const contactFacets = useMemo(() => {
+    let any = 0;
+    let none = 0;
+    const kinds = new Map<ContactKind, number>();
+    for (const stream of state.streams.values()) {
+      const contacts = streamContacts(stream);
+      if (contacts.length) any++;
+      else none++;
+      for (const kind of new Set(contacts.map((contact) => contact.kind))) kinds.set(kind, (kinds.get(kind) ?? 0) + 1);
+    }
+    return { any, none, kinds };
+  }, [state.streams]);
+
+  const statusCounts = useMemo(() => {
+    let offline = 0;
+    for (const stream of state.streams.values()) if (stream.live === false) offline++;
+    return { live: state.streams.size - offline, offline };
   }, [state.streams]);
 
   const choose = (category: Category) => {
@@ -233,10 +262,31 @@ export function Dashboard() {
     });
   }, []);
 
+  const toggleContact = useCallback((token: string, checked: boolean) => {
+    setFilters((f) => {
+      const next = new Set(f.contacts);
+      if (checked) next.add(token);
+      else next.delete(token);
+      return { ...f, contacts: next };
+    });
+  }, []);
+
   const toggleOffline = (checked: boolean) => {
     setFilters((f) => ({ ...f, includeOffline: checked }));
     void load({ game, langs, includeOffline: checked });
   };
+
+  // Offline rows only exist when they were requested, so the Offline choice also loads (or drops) them.
+  const toggleStatus = (token: StatusToken, checked: boolean) => {
+    setFilters((f) => {
+      const next = new Set(f.status);
+      if (checked) next.add(token);
+      else next.delete(token);
+      return { ...f, status: next };
+    });
+    if (token === "offline") toggleOffline(checked);
+  };
+
 
   const changeOfflineDays = (days: OfflineDays) => {
     setFilters((f) => ({ ...f, offlineDays: days }));
@@ -257,10 +307,10 @@ export function Dashboard() {
   }, []);
 
   const clearFilters = () => {
-    setFilters((f) => ({ ...f, min: null, max: null, minFollowers: null, maxFollowers: null, hideOpened: false, langs: new Set(), sponsors: new Set() }));
+    setFilters((f) => ({ ...f, min: null, max: null, minFollowers: null, maxFollowers: null, hideOpened: false, includeOffline: false, langs: new Set(), sponsors: new Set(), status: new Set(), contacts: new Set() }));
     setRangeKey((key) => key + 1);
     // Language choices narrow what Twitch returns, so clearing them needs the full list again.
-    void load({ game, langs: new Set() });
+    void load({ game, langs: new Set(), includeOffline: false });
   };
 
   const note = ready ? describeNotice(game, state, langs, view.total, view.shown.length) : null;
@@ -292,7 +342,7 @@ export function Dashboard() {
         Skip to results
       </a>
 
-      <header className="bar">
+      <header className="bar" ref={header}>
         <div className="container">
           <h1 id="title">{game ? `${game.name}, live now` : "Live Twitch streamers"}</h1>
           <button type="button" className="btn bar__signout" onClick={signOut}>
@@ -335,32 +385,19 @@ export function Dashboard() {
             brands={sponsorFacets.brands}
             onToggle={toggleSponsor}
           />
+          <StatusMenu
+            selected={status}
+            live={statusCounts.live}
+            offline={statusCounts.offline}
+            offlineDays={offlineDays}
+            offlineDisabled={game?.id === ANY_CATEGORY.id}
+            onToggle={toggleStatus}
+            onDays={changeOfflineDays}
+          />
+          <ContactFilter selected={contactFilter} any={contactFacets.any} none={contactFacets.none} kinds={contactFacets.kinds} onToggle={toggleContact} />
           <div className="field f-hide">
-            <div className="inline-field">
             <label className="check">
-              <input type="checkbox" checked={includeOffline} onChange={(event) => toggleOffline(event.target.checked)} /> Include streamers who are offline now but streamed in the last
-            </label>
-            <select
-              className="input input--inline"
-              aria-label="How far back offline streamers are included"
-              value={offlineDays}
-              disabled={!includeOffline}
-              onChange={(event) => changeOfflineDays(Number(event.target.value) as OfflineDays)}
-            >
-              {OFFLINE_DAYS.map((days) => (
-                <option key={days} value={days}>
-                  {days === 1 ? "24 hours" : `${days} days`}
-                </option>
-              ))}
-            </select>
-            </div>
-            <label className="check">
-              <input
-                type="checkbox"
-                checked={hideOpened}
-                onChange={(event) => setFilters((f) => ({ ...f, hideOpened: event.target.checked }))}
-              />{" "}
-              Hide streamers I have already opened
+              <input type="checkbox" checked={hideOpened} onChange={(event) => setFilters((f) => ({ ...f, hideOpened: event.target.checked }))} /> Hide opened
             </label>
           </div>
           <p className="help h-viewers" id="viewers-help" aria-live="polite" data-error={invalidRange || invalidFollowers ? "" : undefined}>

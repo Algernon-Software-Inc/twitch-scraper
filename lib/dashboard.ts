@@ -1,10 +1,49 @@
 // Pure dashboard logic. No DOM access, so `bun test` can import it.
 import { matchesSponsorFilter, SPONSOR_CATEGORIES } from "./sponsors";
-import type { Category, Source, SponsorCategory, Stream } from "./types";
+import type { Category, Contact, ContactKind, Source, SponsorCategory, Stream } from "./types";
 
 // How far back "streamed recently" reaches, in days.
 export const OFFLINE_DAYS = [1, 3, 5, 7] as const;
 export type OfflineDays = (typeof OFFLINE_DAYS)[number];
+
+// Not a Twitch category: id "0" asks for live streams from every category (the most-watched ones only).
+export const ANY_CATEGORY: Category = { id: "0", name: "Any category" };
+export const ANY_CATEGORY_PAGES = 10;
+
+export const CONTACT_LABEL: Record<ContactKind, string> = {
+  email: "Email",
+  telegram: "TG",
+  discord: "Discord",
+  vk: "VK",
+  youtube: "YT",
+  boosty: "Boosty",
+  donationalerts: "Donate",
+  memealerts: "Memes",
+  instagram: "IG",
+  tiktok: "TikTok",
+  kick: "Kick",
+  vkplay: "VK Play",
+  steam: "Steam",
+  website: "Web",
+};
+
+export type StatusToken = "live" | "offline";
+
+// What the Contacts column shows: the parsed contacts, or the bare Telegram link older rows carry.
+export function streamContacts(stream: Stream): Contact[] {
+  if (stream.contacts?.length) return stream.contacts;
+  return stream.telegram ? [{ kind: "telegram", value: stream.telegram, label: null }] : [];
+}
+
+// Tokens: "any" (has a contact), "none" (has no contact), "kind:telegram"; a streamer matches if one applies.
+export function matchesContactFilter(stream: Stream, filter: ReadonlySet<string>): boolean {
+  if (!filter.size) return true;
+  const contacts = streamContacts(stream);
+  for (const token of filter) {
+    if (token === "any" ? contacts.length > 0 : token === "none" ? contacts.length === 0 : contacts.some((c) => `kind:${c.kind}` === token)) return true;
+  }
+  return false;
+}
 
 export type SortKey = "viewers" | "followers" | "live" | "status" | "name" | "language" | "contacts" | "sponsors" | "title";
 export type SortDir = "asc" | "desc";
@@ -64,17 +103,21 @@ export type Filters = {
   langs: ReadonlySet<string>;
   // Any of "any" | "category:casino" | "brand:winline"; a streamer matches if one applies.
   sponsors: ReadonlySet<string>;
+  // Empty shows every loaded streamer; otherwise only the chosen kinds. Choosing "offline" also loads recent broadcasters.
+  status: ReadonlySet<StatusToken>;
+  // Any of "any" | "none" | "kind:telegram"; a streamer matches if one applies.
+  contacts: ReadonlySet<string>;
   sorts: SortSpec[];
 };
 
-export const DEFAULT_FILTERS: Filters = { game: null, min: null, max: null, minFollowers: null, maxFollowers: null, hideOpened: false, includeOffline: false, offlineDays: 1, langs: new Set(), sponsors: new Set(), sorts: [{ key: "viewers", dir: "desc" }] };
+export const DEFAULT_FILTERS: Filters = { game: null, min: null, max: null, minFollowers: null, maxFollowers: null, hideOpened: false, includeOffline: false, offlineDays: 1, langs: new Set(), sponsors: new Set(), status: new Set(), contacts: new Set(), sorts: [{ key: "viewers", dir: "desc" }] };
 
 // `totals` counts every loaded streamer per language, so chips keep one order whatever the filters say.
 // `counts` is per language after the viewer and follower ranges but before the language choice,
 // so a chip shows how many streamers it would add.
 export function applyFilters(
   all: readonly Stream[],
-  { min, max, minFollowers, maxFollowers, langs, sponsors }: Pick<Filters, "min" | "max" | "minFollowers" | "maxFollowers" | "langs" | "sponsors">,
+  { min, max, minFollowers, maxFollowers, langs, sponsors, status = new Set<StatusToken>(), contacts = new Set<string>() }: Pick<Filters, "min" | "max" | "minFollowers" | "maxFollowers" | "langs" | "sponsors"> & Partial<Pick<Filters, "status" | "contacts">>,
   hidden?: ReadonlySet<string>,
 ) {
   // A streamer whose follower count is unknown cannot satisfy a follower bound.
@@ -87,6 +130,8 @@ export function applyFilters(
       (max == null || s.viewers <= max) &&
       followersOk(s) &&
       matchesSponsorFilter(s.sponsors ?? [], sponsors) &&
+      (status.size === 0 || status.has(s.live === false ? "offline" : "live")) &&
+      matchesContactFilter(s, contacts) &&
       !hidden?.has(s.id),
   );
   return {
@@ -162,6 +207,12 @@ export function parseFilters(search: string): Filters {
           /^brand:[a-z0-9.-]{1,60}$/.test(token),
       ),
   );
+  const contacts = new Set(
+    (q.get("contacts") ?? "")
+      .split(",")
+      .filter((token) => token === "any" || token === "none" || (token.startsWith("kind:") && Object.hasOwn(CONTACT_LABEL, token.slice("kind:".length)))),
+  );
+  const status = new Set((q.get("status") ?? "").split(",").filter((token): token is StatusToken => token === "live" || token === "offline"));
   return {
     game: /^\d+$/.test(game) ? { id: game, name: q.get("name") || game } : null,
     min: bound("min"),
@@ -169,16 +220,18 @@ export function parseFilters(search: string): Filters {
     minFollowers: bound("fmin"),
     maxFollowers: bound("fmax"),
     hideOpened: q.get("hide") === "1",
-    includeOffline: q.get("offline") === "1",
+    includeOffline: q.get("offline") === "1" || status.has("offline"),
     offlineDays: OFFLINE_DAYS.find((days) => String(days) === q.get("days")) ?? 1,
     langs: new Set((q.get("lang") ?? "").split(",").filter(Boolean)),
     sponsors,
+    status,
+    contacts,
     sorts: sorts.length ? sorts : DEFAULT_FILTERS.sorts,
   };
 }
 
 // An empty string means "no query", which `history.replaceState` cannot express: callers fall back to the pathname.
-export function filtersToSearch({ game, min, max, minFollowers, maxFollowers, hideOpened, includeOffline, offlineDays, langs, sponsors, sorts }: Filters): string {
+export function filtersToSearch({ game, min, max, minFollowers, maxFollowers, hideOpened, includeOffline, offlineDays, langs, sponsors, status, contacts, sorts }: Filters): string {
   const q = new URLSearchParams();
   if (game) {
     q.set("game", game.id);
@@ -193,6 +246,8 @@ export function filtersToSearch({ game, min, max, minFollowers, maxFollowers, hi
   if (offlineDays !== 1) q.set("days", String(offlineDays));
   if (langs.size) q.set("lang", [...langs].join(","));
   if (sponsors.size) q.set("sponsor", [...sponsors].join(","));
+  if (status.size) q.set("status", [...status].join(","));
+  if (contacts.size) q.set("contacts", [...contacts].join(","));
   const sortParam = sorts.map(({ key, dir }) => `${key}:${dir}`).join(",");
   if (sortParam !== DEFAULT_FILTERS.sorts.map(({ key, dir }) => `${key}:${dir}`).join(",")) q.set("sort", sortParam);
   const search = q.toString();

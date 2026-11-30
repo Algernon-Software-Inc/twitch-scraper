@@ -1,28 +1,11 @@
 import { memo, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { formatDuration, formatNumber, type SortKey, type SortSpec } from "@/lib/dashboard";
+import { CONTACT_LABEL, formatDuration, formatNumber, type SortKey, type SortSpec } from "@/lib/dashboard";
 import { SPONSOR_CATEGORY_LABELS } from "@/lib/sponsors";
-import type { Contact, ContactKind, Stream } from "@/lib/types";
+import type { Contact, Stream } from "@/lib/types";
 
 const telegramLabel = (url: string) => {
   const path = url.replace(/^https:\/\/t\.me\//, "").replace(/\?direct$/, "");
   return /^[A-Za-z0-9_]+$/.test(path) ? `@${path}` : `t.me/${path}`;
-};
-
-const CONTACT_LABEL: Record<ContactKind, string> = {
-  email: "Email",
-  telegram: "TG",
-  discord: "Discord",
-  vk: "VK",
-  youtube: "YT",
-  boosty: "Boosty",
-  donationalerts: "Donate",
-  memealerts: "Memes",
-  instagram: "IG",
-  tiktok: "TikTok",
-  kick: "Kick",
-  vkplay: "VK Play",
-  steam: "Steam",
-  website: "Web",
 };
 
 type OpenHandler = (stream: Stream, via: "twitch" | "telegram") => void;

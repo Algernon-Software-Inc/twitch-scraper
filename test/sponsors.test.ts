@@ -36,3 +36,9 @@ test("matches buster's panel sponsors, not the shortener", () => {
   expect(matchSponsors(["https://www.playdeltaforce.com/en/"]).map((s) => s.id)).toEqual(["playdeltaforce"]);
   expect(matchSponsors(["http://majestic-rp.ru/buster?utm_erid="]).map((s) => s.id)).toEqual(["majestic"]);
 });
+
+test("matches russia.online and its Russian name", () => {
+  expect(matchSponsors(["https://russia.online/sasavot"]).map((s) => s.id)).toEqual(["russiaonline"]);
+  expect(matchSponsors(["Россия Онлайн — масштабный проект"]).map((s) => s.id)).toEqual(["russiaonline"]);
+  expect(matchSponsors(["russiaonline.example"]).map((s) => s.id)).toEqual([]);
+});

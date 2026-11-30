@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useReducer, useRef } from "react";
 import { api, errorMessage } from "@/lib/api";
-import { addStreams, serverFiltered, SIDECAR_LANGUAGES, tally, type OfflineDays } from "@/lib/dashboard";
+import { addStreams, ANY_CATEGORY, ANY_CATEGORY_PAGES, serverFiltered, SIDECAR_LANGUAGES, tally, type OfflineDays } from "@/lib/dashboard";
 import type { Category, Source, Stream, StreamsPage } from "@/lib/types";
 
 export type Phase = "idle" | "loading" | "done" | "error";
@@ -255,6 +255,7 @@ export function useStreams(game: Category | null, langs: ReadonlySet<string>, in
       let source: Source = "helix";
       let after = "";
       let drawn = false;
+      let pages = 0;
       // Rebuilding thousands of rows after every page would stall the tab, so loading redraws twice a second at most.
       let timer: number | undefined;
       const publish = () => {
@@ -280,9 +281,9 @@ export function useStreams(game: Category | null, langs: ReadonlySet<string>, in
               timer = window.setTimeout(publish, 500);
             }
           }
-        } while (after);
+        } while (after && !(game.id === ANY_CATEGORY.id && ++pages >= ANY_CATEGORY_PAGES));
         // Offline channels only exist for Helix: the sidecar sources cannot list them.
-        if ((target.includeOffline ?? live.current.includeOffline) && !serverFiltered(source)) {
+        if ((target.includeOffline ?? live.current.includeOffline) && game.id !== ANY_CATEGORY.id && !serverFiltered(source)) {
           await walkOffline(
             game,
             singleLanguage(langs),
@@ -351,7 +352,7 @@ export function useStreams(game: Category | null, langs: ReadonlySet<string>, in
   // Lists the recent broadcasts again for the chosen language, keeping the live rows on screen.
   const reloadOffline = useCallback(async () => {
     const { game, langs, state } = live.current;
-    if (!game || state.phase === "loading") return;
+    if (!game || game.id === ANY_CATEGORY.id || state.phase === "loading") return;
     inflight.current?.abort();
     const { signal } = (inflight.current = new AbortController());
     dispatch({ type: "offline-reload-start" });

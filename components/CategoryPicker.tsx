@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type Ref } from "react";
 import { api, errorMessage } from "@/lib/api";
+import { ANY_CATEGORY } from "@/lib/dashboard";
 import type { Category } from "@/lib/types";
 
 type Popup =
@@ -53,7 +54,7 @@ export function CategoryPicker({ selected, onSelect, inputRef }: Props) {
         show({ kind: "message", text: `No category matches "${query}". Check the spelling or type fewer letters.`, error: false });
         return;
       }
-      show({ kind: "list", note, items: found });
+      show({ kind: "list", note, items: !query || "any category".includes(query.toLowerCase()) ? [ANY_CATEGORY, ...found] : found });
     } catch (error) {
       if (mine === seq.current) show({ kind: "message", text: `Category search failed. ${errorMessage(error)} Type again to retry.`, error: true });
     }

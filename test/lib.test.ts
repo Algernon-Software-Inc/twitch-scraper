@@ -80,3 +80,17 @@ test("follower bounds drop streamers outside them and those with an unknown coun
   expect(run(null, 1000)).toEqual(["a"]);
   expect(run(null, null)).toEqual(["a", "b", "c"]);
 });
+
+test("status and contacts filters narrow the rows", () => {
+  const none = { ...stream("none", 1), live: true, sponsors: [], contacts: [] };
+  const tg = { ...stream("tg", 1), live: false, sponsors: [], contacts: [{ kind: "telegram" as const, value: "https://t.me/x", label: null }] };
+  const base = { min: null, max: null, minFollowers: null, maxFollowers: null, langs: new Set<string>(), sponsors: new Set<string>() };
+  const ids = (extra: object) => applyFilters([none, tg] as never, { ...base, ...extra }).shown.map((s) => s.id);
+  expect(ids({ status: new Set(["live"]) })).toEqual(["none"]);
+  expect(ids({ status: new Set(["offline"]) })).toEqual(["tg"]);
+  expect(ids({ status: new Set(["live", "offline"]) })).toEqual(["none", "tg"]);
+  expect(ids({ contacts: new Set(["any"]) })).toEqual(["tg"]);
+  expect(ids({ contacts: new Set(["none"]) })).toEqual(["none"]);
+  expect(ids({ contacts: new Set(["kind:telegram", "none"]) })).toEqual(["none", "tg"]);
+  expect(ids({ status: new Set(["live"]), contacts: new Set(["any"]) })).toEqual([]);
+});

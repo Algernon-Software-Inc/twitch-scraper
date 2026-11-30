@@ -156,6 +156,7 @@ export const SPONSOR_BRANDS: readonly Brand[] = [
   // Game / server advertising
   brand("playdeltaforce", "Delta Force", word("(?:play)?delta[\\s_.-]?force"), ["other"]),
   brand("majestic", "Majestic RP", word("majestic[\\s_.-]?(?:rp|games)"), ["other"]),
+  brand("russiaonline", "Россия Онлайн", word("(?:russia\\.online|россия[\\s_-]?онлайн)"), ["other"]),
 
   // Crowdfunding / subscriptions
   brand("boosty", "Boosty", word("boosty(?:\\.to)?"), ["crowdfunding"]),
