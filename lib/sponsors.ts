@@ -103,6 +103,7 @@ export const SPONSOR_BRANDS: readonly Brand[] = [
   brand("farmskins", "Farmskins", word("farmskins"), ["cases", "upgrader"]),
   brand("cscase", "CS Case", domain("cscase\\.com"), ["cases"]),
   brand("ninjacase", "NinjaCase", domain("ninjacase\\.org"), ["cases", "upgrader"]),
+  brand("fastcase", "FastCase", domain("fastcase\\.(?:club|gg)"), ["cases"]),
 
   // Bookmakers / betting
   brand("winline", "Winline", /(?:^|[^a-z0-9])win[\s_-]?line(?:bet)?(?:[^a-z0-9]|$)|(?:^|[^a-z0-9.-])10k\.win\/b\//, ["betting"]),

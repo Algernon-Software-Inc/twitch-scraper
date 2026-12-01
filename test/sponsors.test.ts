@@ -90,6 +90,8 @@ test("recognizes missing platforms from Twitch panels and verified marketplace d
     ["https://ninjacase.org/", "ninjacase", "cases"],
     ["https://ninjacase.org/upgrade", "ninjacase", "upgrader"],
     ["https://csgo.net/case/Ninjacase", "csgonet", "cases"],
+    ["https://fastcase.club/?ref=creator", "fastcase", "cases"],
+    ["https://fastcase.gg/", "fastcase", "cases"],
     ["https://thunderpick.io/esports", "thunderpick", "betting"],
     ["https://www.eneba.com/us/become-affiliate", "eneba", "other"],
     ["https://gta5rp.com/?promo=creator", "gta5rp", "other"],
@@ -102,5 +104,6 @@ test("recognizes missing platforms from Twitch panels and verified marketplace d
     "https://redirect.appmetrica.yandex.com/serve/894519254546720673",
     "https://sba.yandex.ru/redirect", "https://eneba.com@not-eneba.example",
     "Playing GTA 5 RP tonight", "https://gta5rp.com.example/",
+    "https://fastcase.club.example/",
   ])).toEqual([]);
 });

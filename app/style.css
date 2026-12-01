@@ -196,6 +196,7 @@ main { display: grid; gap: var(--space-md); padding-block: var(--space-sm) var(-
 /* Streamer (its widest name), Contacts and Title (the right-hand edge) are fixed; the columns between them share what is left equally. */
 .ledger .c-time { white-space: nowrap; }
 .ledger .c-contacts { width: 12rem; }
+.ledger .c-stats { width: 5rem; }
 .ledger .c-title { width: 14rem; }
 .ledger th, .ledger td { padding: var(--space-xs) var(--space-md); border-bottom: var(--rule-hair) solid var(--color-rule); overflow: hidden; text-align: left; text-overflow: ellipsis; white-space: nowrap; }
 .ledger th:first-child, .ledger td:first-child { padding-left: 0; }
@@ -210,7 +211,7 @@ main { display: grid; gap: var(--space-md); padding-block: var(--space-sm) var(-
 .person__line a { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .person__line .status-badge, .person__line .opened-badge { flex-shrink: 0; margin-left: 0; }
 .ledger td.person a { color: var(--color-accent); font-weight: 500; text-decoration: none; }
-.ledger td.contacts-cell a { color: var(--color-accent); text-decoration: none; }
+.ledger td.contacts-cell a, .ledger td.stats-cell a { color: var(--color-accent); text-decoration: none; }
 .ledger td.contacts-cell { color: var(--color-accent); }
 .ledger td.contacts-cell.muted { color: var(--color-muted); }
 .ledger td.contacts-cell .more { padding: 0; border: 0; background: none; font: inherit; color: var(--color-muted); cursor: pointer; }
@@ -233,9 +234,9 @@ main { display: grid; gap: var(--space-md); padding-block: var(--space-sm) var(-
 .sponsor { flex-shrink: 0; padding: 0 var(--space-2xs); border: var(--rule-hair) solid var(--color-rule-2); border-radius: var(--radius-chip); color: var(--color-ink-2); font-size: var(--text-sm); white-space: nowrap; }
 .sponsor[data-brand="winline"], .sponsor[data-brand="betboom"] { border-color: var(--color-accent); }
 .sponsor[data-discovered] { border-style: dashed; }
-@media (hover: hover) { .ledger td.person a:hover, .ledger td.contacts-cell a:hover { text-decoration: underline; } }
+@media (hover: hover) { .ledger td.person a:hover, .ledger td.contacts-cell a:hover, .ledger td.stats-cell a:hover { text-decoration: underline; } }
 .ledger tr[data-opened] td { color: var(--color-muted); }
-.ledger tr[data-opened] td.viewers, .ledger tr[data-opened] td.person a, .ledger tr[data-opened] td.contacts-cell a { color: var(--color-muted); }
+.ledger tr[data-opened] td.viewers, .ledger tr[data-opened] td.person a, .ledger tr[data-opened] td.contacts-cell a, .ledger tr[data-opened] td.stats-cell a { color: var(--color-muted); }
 .status-badge { margin-left: var(--space-xs); padding: 0 var(--space-xs); border-radius: var(--radius-chip); background: var(--color-paper-3); font-size: var(--text-sm); color: var(--color-muted); }
 .status-badge--live { background: var(--color-cool-soft); color: var(--color-cool); }
 .opened-badge { margin-left: var(--space-xs); padding: 0 var(--space-xs); border: var(--rule-hair) solid var(--color-rule-2); border-radius: var(--radius-chip); background: none; font: inherit; font-size: var(--text-sm); color: var(--color-muted); cursor: pointer; }
@@ -266,7 +267,8 @@ main { display: grid; gap: var(--space-md); padding-block: var(--space-sm) var(-
 .skeleton td:nth-child(5) .ghost { width: 55%; }
 .skeleton td:nth-child(6) .ghost { width: 60%; }
 .skeleton td:nth-child(7) .ghost { width: 50%; margin-left: auto; }
-.skeleton td:nth-child(8) .ghost { width: 85%; }
+.skeleton td:nth-child(8) .ghost { width: 60%; }
+.skeleton td:nth-child(9) .ghost { width: 85%; }
 
 @media (max-width: 60rem) {
   .summary-bar { position: static; }
@@ -278,22 +280,27 @@ main { display: grid; gap: var(--space-md); padding-block: var(--space-sm) var(-
     row-gap: var(--space-sm);
   }
   .langs__panel { left: 0; right: auto; width: 100%; }
-  .ledger .c-title, .ledger th:nth-child(8), .ledger td:nth-child(8) { display: none; }
-  .ledger th:nth-child(7), .ledger td:nth-child(7) { padding-right: 0; }
+  .ledger .c-title, .ledger th:nth-child(9), .ledger td:nth-child(9) { display: none; }
+  .ledger th:nth-child(8), .ledger td:nth-child(8) { padding-right: 0; }
 }
 @media (max-width: 48rem) {
   .ledger .c-status, .ledger .c-time, .ledger th:nth-child(6), .ledger td:nth-child(6), .ledger th:nth-child(7), .ledger td:nth-child(7), .ledger .c-sponsors, .ledger th:nth-child(5), .ledger td:nth-child(5), .ledger .c-followers, .ledger th:nth-child(3), .ledger td:nth-child(3) { display: none; }
-  .ledger th:nth-child(4), .ledger td:nth-child(4) { padding-right: 0; }
+  .ledger th:nth-child(4), .ledger td:nth-child(4) { padding-right: var(--space-sm); }
   .ledger .c-name { width: auto; }
   .ledger .c-viewers { width: 5.5rem; }
   .ledger td.viewers { font-size: var(--text-sm); }
   .ledger .c-contacts { width: 9rem; }
+  .ledger .c-stats { width: 4rem; }
 }
 @media (max-width: 40rem) {
   .ledger th, .ledger td { padding-inline: var(--space-sm); }
 }
 @media (max-width: 30rem) {
-  .ledger .c-contacts { width: 10rem; }
+  .ledger th, .ledger td { padding-inline: var(--space-2xs); }
+  .ledger th:nth-child(4), .ledger td:nth-child(4) { padding-right: var(--space-2xs); }
+  .ledger .c-viewers { width: 4.25rem; }
+  .ledger .c-contacts { width: 5rem; }
+  .ledger .c-stats { width: 3rem; }
 }
 @media (prefers-reduced-motion: reduce) {
   .input, .btn, .chip label, .ledger th button, .ledger tbody { transition: none; }

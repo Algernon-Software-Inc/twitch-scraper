@@ -210,6 +210,11 @@ const Row = memo(function Row({
         <span className={`status-badge${s.live === false ? "" : " status-badge--live"}`}>{s.live === false ? "Offline" : "Live"}</span>
       </td>
       <td className="num muted">{live}</td>
+      <td className="stats-cell">
+        <a href={`https://sullygnome.com/channel/${encodeURIComponent(s.login)}`} target="_blank" rel="noopener noreferrer" title={`${s.name} statistics on SullyGnome`}>
+          Stats
+        </a>
+      </td>
       <td className="title" title={s.title}>
         {s.title}
       </td>
@@ -330,6 +335,7 @@ export const StreamTable = memo(function StreamTable({ rows, now, sorts, loading
         <col className="c-sponsors" />
         <col className="c-status" />
         <col className="c-time" />
+        <col className="c-stats" />
         <col className="c-title" />
       </colgroup>
       <thead>
@@ -341,6 +347,7 @@ export const StreamTable = memo(function StreamTable({ rows, now, sorts, loading
           {header("sponsors", "Sponsors", "c-sponsors")}
           {header("status", "Status", "c-status")}
           {header("live", "Time", "num c-time")}
+          <th scope="col" className="c-stats">Stats</th>
           {header("title", "Title", "c-title")}
         </tr>
       </thead>
@@ -348,7 +355,7 @@ export const StreamTable = memo(function StreamTable({ rows, now, sorts, loading
         {skeleton
           ? Array.from({ length: 8 }, (_, i) => (
               <tr key={i} className="skeleton">
-                {Array.from({ length: 8 }, (_, j) => (
+                {Array.from({ length: 9 }, (_, j) => (
                   <td key={j}>
                     <span className="ghost" />
                   </td>
@@ -363,7 +370,7 @@ export const StreamTable = memo(function StreamTable({ rows, now, sorts, loading
                 <>
                   {start > 0 && (
                     <tr className="spacer" aria-hidden="true">
-                      <td colSpan={8} style={{ height: start * height }} />
+                      <td colSpan={9} style={{ height: start * height }} />
                     </tr>
                   )}
                   {rows.slice(start, end).map((s) => (
@@ -371,7 +378,7 @@ export const StreamTable = memo(function StreamTable({ rows, now, sorts, loading
                   ))}
                   {end < rows.length && (
                     <tr className="spacer" aria-hidden="true">
-                      <td colSpan={8} style={{ height: (rows.length - end) * height }} />
+                      <td colSpan={9} style={{ height: (rows.length - end) * height }} />
                     </tr>
                   )}
                 </>
